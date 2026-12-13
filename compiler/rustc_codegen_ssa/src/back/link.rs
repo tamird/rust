@@ -311,7 +311,7 @@ pub fn link_binary(
     outputs: &OutputFilenames,
     codegen_backend: &'static str,
 ) {
-    link_binary_with_dsymutil(
+    link_binary_with_darwin_tools(
         sess,
         archive_builder_builder,
         compiled_modules,
@@ -319,11 +319,17 @@ pub fn link_binary(
         metadata,
         outputs,
         codegen_backend,
-        None,
+        DarwinTools::default(),
     );
 }
 
-pub fn link_binary_with_dsymutil(
+#[derive(Clone, Copy, Default)]
+pub struct DarwinTools {
+    pub dsymutil: Option<fn(&CStr) -> i32>,
+    pub objcopy: Option<fn(&CStr, &CStr) -> Result<(), String>>,
+}
+
+pub fn link_binary_with_darwin_tools(
     sess: &Session,
     archive_builder_builder: &dyn ArchiveBuilderBuilder,
     compiled_modules: CompiledModules,
@@ -331,7 +337,7 @@ pub fn link_binary_with_dsymutil(
     metadata: EncodedMetadata,
     outputs: &OutputFilenames,
     codegen_backend: &'static str,
-    bundled_dsymutil: Option<fn(&CStr) -> i32>,
+    darwin_tools: DarwinTools,
 ) {
     let _timer = sess.timer("link_binary");
     let mut tempfiles_for_stdout_output: Vec<PathBuf> = Vec::new();
@@ -416,7 +422,7 @@ pub fn link_binary_with_dsymutil(
                         path.as_ref(),
                         outputs,
                         codegen_backend,
-                        bundled_dsymutil,
+                        darwin_tools,
                     );
                 }
             }
@@ -1286,7 +1292,7 @@ fn link_natively(
     tmpdir: &Path,
     outputs: &OutputFilenames,
     codegen_backend: &'static str,
-    bundled_dsymutil: Option<fn(&CStr) -> i32>,
+    darwin_tools: DarwinTools,
 ) {
     info!("preparing {:?} to {:?}", crate_type, out_filename);
     let (linker_path, flavor) = linker_and_flavor(sess);
@@ -1616,7 +1622,7 @@ fn link_natively(
 
         // The debug map references object files that are removed after this step.
         SplitDebuginfo::Packed if sess.target.is_like_darwin => {
-            link_dsym(sess, out_filename, bundled_dsymutil);
+            link_dsym(sess, out_filename, darwin_tools.dsymutil);
         }
 
         // On MSVC packed debug information is produced by the linker itself so
@@ -1636,21 +1642,27 @@ fn link_natively(
     let strip = sess.opts.cg.strip;
 
     if sess.target.is_like_darwin {
-        let stripcmd = "rust-objcopy";
-        match (strip, crate_type) {
-            (Strip::Debuginfo, _) => {
-                strip_with_external_utility(sess, stripcmd, out_filename, &["--strip-debug"])
-            }
-
-            // Per the manpage, --discard-all is the maximum safe strip level for dynamic libraries. (#93988)
+        let option = match (strip, crate_type) {
+            (Strip::Debuginfo, _) => Some(c"--strip-debug"),
+            // Keep externally visible symbols in dynamic libraries (#93988).
             (
                 Strip::Symbols,
                 CrateType::Dylib | CrateType::Cdylib | CrateType::ProcMacro | CrateType::Sdylib,
-            ) => strip_with_external_utility(sess, stripcmd, out_filename, &["--discard-all"]),
-            (Strip::Symbols, _) => {
-                strip_with_external_utility(sess, stripcmd, out_filename, &["--strip-all"])
+            ) => Some(c"--discard-all"),
+            (Strip::Symbols, _) => Some(c"--strip-all"),
+            (Strip::None, _) => None,
+        };
+        if let Some(option) = option {
+            if let Some(objcopy) = darwin_tools.objcopy {
+                let path = rustc_fs_util::path_to_c_string(out_filename);
+                if let Err(error) = objcopy(&path, option) {
+                    sess.dcx()
+                        .emit_warn(diagnostics::MachOStripFailed { path: out_filename, error });
+                }
+            } else {
+                let option = option.to_str().unwrap();
+                strip_with_external_utility(sess, "rust-objcopy", out_filename, &[option]);
             }
-            (Strip::None, _) => {}
         }
     }
 

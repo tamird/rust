@@ -28,6 +28,8 @@ const OPTIONAL_COMPONENTS: &[&str] = &[
     "riscv",
     "xtensa",
     "bpf",
+    "dsymutil",
+    "objcopy",
 ];
 
 const REQUIRED_COMPONENTS: &[&str] =
@@ -166,7 +168,6 @@ fn is_libstdcxx_cxx11_abi_flag(flag: &str) -> bool {
 }
 
 fn main() {
-    println!("cargo:rustc-check-cfg=cfg(llvm_dsymutil)");
     if cfg!(feature = "check_only") {
         return;
     }
@@ -313,9 +314,11 @@ fn main() {
     }
 
     rerun_if_changed_anything_in_dir(Path::new("llvm-wrapper"));
-    let dsymutil_dir = tracked_env_var_os("LLVM_DSYMUTIL_LIB_DIR").map(PathBuf::from);
-    if dsymutil_dir.is_some() {
+    if components.contains(&"dsymutil") {
         cfg.file("llvm-wrapper/Dsymutil.cpp");
+    }
+    if components.contains(&"objcopy") {
+        cfg.file("llvm-wrapper/ObjCopy.cpp");
     }
     cfg.file("llvm-wrapper/PassWrapper.cpp")
         .file("llvm-wrapper/RustWrapper.cpp")
@@ -326,19 +329,10 @@ fn main() {
         .cpp_link_stdlib(None) // we handle this below
         .compile("llvm-wrapper");
 
-    if let Some(dir) = &dsymutil_dir {
-        let archive = dir.join("libdsymutil.a");
-        assert!(archive.is_file(), "missing {}", archive.display());
-        println!("cargo:rerun-if-changed={}", archive.display());
-        println!("cargo:rustc-link-search=native={}", dir.display());
-        println!("cargo:rustc-link-lib=static=dsymutil");
-        println!("cargo:rustc-cfg=llvm_dsymutil");
-        if target.contains("apple") {
-            println!("cargo:rustc-link-lib=framework=CoreFoundation");
-        }
-    }
-
     let (llvm_kind, llvm_link_arg) = detect_llvm_link();
+    if components.contains(&"dsymutil") && target.contains("apple") && llvm_kind == "static" {
+        println!("cargo:rustc-link-lib=framework=CoreFoundation");
+    }
 
     // Link in all LLVM libraries, if we're using the "wrong" llvm-config then
     // we don't pick up system libs because unfortunately they're for the host
@@ -388,9 +382,6 @@ fn main() {
         }
         println!("cargo:rustc-link-lib=z");
         println!("cargo:rustc-link-lib=execinfo");
-    }
-    if dsymutil_dir.is_some() {
-        cmd.args(["all-targets", "dwarflinkerclassic", "dwarflinkerparallel", "option"]);
     }
     cmd.args(&components);
 
