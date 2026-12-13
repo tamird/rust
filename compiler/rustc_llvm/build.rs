@@ -312,6 +312,9 @@ fn main() {
     }
 
     rerun_if_changed_anything_in_dir(Path::new("llvm-wrapper"));
+    if components.contains(&"nvptx") {
+        cfg.file("llvm-wrapper/BitcodeLinker.cpp");
+    }
     cfg.file("llvm-wrapper/PassWrapper.cpp")
         .file("llvm-wrapper/RustWrapper.cpp")
         .file("llvm-wrapper/CoverageMappingWrapper.cpp")
