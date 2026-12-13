@@ -2470,7 +2470,9 @@ pub fn git_config(stage0_metadata: &build_helper::stage0_parser::Stage0) -> GitC
 }
 
 pub fn parse_download_ci_llvm(download_ci_llvm: Option<StringOrBool>) -> LlvmCiMode {
-    let download_ci_llvm = download_ci_llvm.unwrap_or(StringOrBool::Bool(true));
+    let Some(download_ci_llvm) = download_ci_llvm else {
+        return LlvmCiMode::DownloadIfUnchanged;
+    };
     match download_ci_llvm {
         StringOrBool::Bool(b) => {
             if b {

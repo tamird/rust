@@ -72,7 +72,7 @@
 #
 # Note that many of the LLVM options are not currently supported for
 # downloading. Currently only the "assertions" option can be toggled.
-#llvm.download-ci-llvm = true
+#llvm.download-ci-llvm = "if-unchanged"
 
 # Indicates whether the LLVM build is a Release or Debug build
 #llvm.optimize = true
