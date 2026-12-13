@@ -16,8 +16,15 @@ extern "C" {
     fn extern_fn();
 }
 
+#[link(name = "extern_2", kind = "raw-dylib")]
+extern "C" {
+    #[link_ordinal(7)]
+    fn ordinal_fn();
+}
+
 pub fn extern_fn_caller() {
     unsafe {
         extern_fn();
+        ordinal_fn();
     }
 }

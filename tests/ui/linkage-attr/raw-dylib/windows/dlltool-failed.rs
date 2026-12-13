@@ -1,8 +1,9 @@
 // Tests that dlltool failing to generate an import library will raise an error.
 
+//@ ignore-cross-compile
 //@ needs-dlltool
-//@ compile-flags: --crate-type lib --emit link
-//@ normalize-stderr: "[^ ']*/dlltool.exe" -> "$$DLLTOOL"
+//@ compile-flags: --crate-type lib --emit link -Cdlltool=dlltool.exe
+//@ normalize-stderr: "(?:[^ ']*/)?dlltool\.exe" -> "$$DLLTOOL"
 //@ normalize-stderr: "[^ ]*/foo.dll_imports.def" -> "$$DEF_FILE"
 //@ normalize-stderr: "[^ ]*/foo.dll_imports.lib" -> "$$LIB_FILE"
 //@ normalize-stderr: "-m [^ ]*" -> "$$TARGET_MACHINE"
