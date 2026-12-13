@@ -504,6 +504,7 @@ impl CodegenBackend for LlvmCodegenBackend {
             metadata,
             outputs,
             self.name(),
+            Some(rustc_llvm::bitcode_linker::link),
         );
     }
 }

@@ -140,6 +140,7 @@ pub trait CodegenBackend {
             metadata,
             outputs,
             self.name(),
+            None,
         );
     }
 }

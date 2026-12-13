@@ -526,6 +526,7 @@ impl CodegenBackend for DummyCodegenBackend {
             metadata,
             outputs,
             self.name(),
+            None,
         );
     }
 }

@@ -12,12 +12,11 @@ platform.
 
 ## Requirements
 
-This target is `no_std`, and uses the `llvm-bitcode-linker` by default. For PTX output, build with crate-type `cdylib`.
-The necessary components for this workflow are:
+This target is `no_std`. The LLVM codegen backend links bitcode and emits PTX directly. For PTX output, build with crate-type `cdylib`.
 
-- `rustup toolchain add nightly`
-- `rustup component add llvm-tools --toolchain nightly`
-- `rustup component add llvm-bitcode-linker --toolchain nightly`
+An explicit linker or raw linker arguments select the external path. To use
+the standalone LLVM bitcode linker, install the `llvm-bitcode-linker` and
+`llvm-tools` rustup components.
 
 There are two options for using the core library:
 
@@ -52,12 +51,10 @@ A `no_std` crate containing one or more functions with `extern "ptx-kernel"` can
 $ RUSTFLAGS='-Ctarget-cpu=sm_89' cargo +nightly rustc --target=nvptx64-nvidia-cuda -Zbuild-std=core --crate-type=cdylib
 ```
 
-Intrinsics in `core::arch::nvptx` may use `#[cfg(target_feature = "...")]`, thus it's necessary to use `-Zbuild-std=core` with appropriate `RUSTFLAGS`. The following components are needed for this workflow:
+Intrinsics in `core::arch::nvptx` may use `#[cfg(target_feature = "...")]`, thus it's necessary to use `-Zbuild-std=core` with appropriate `RUSTFLAGS`. This workflow requires the Rust sources:
 
 ```console
 $ rustup component add rust-src --toolchain nightly
-$ rustup component add llvm-tools --toolchain nightly
-$ rustup component add llvm-bitcode-linker --toolchain nightly
 ```
 
 ## Target specific restrictions

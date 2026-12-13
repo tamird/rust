@@ -300,6 +300,9 @@ fn find_bundled_library(
     None
 }
 
+pub type LinkBitcode =
+    fn(&[PathBuf], &[String], &Path, &str, &str, &str, bool) -> Result<(), String>;
+
 /// Performs the linkage portion of the compilation phase. This will generate all
 /// of the requested outputs for this compilation session.
 pub fn link_binary(
@@ -310,6 +313,7 @@ pub fn link_binary(
     metadata: EncodedMetadata,
     outputs: &OutputFilenames,
     codegen_backend: &'static str,
+    link_bitcode: Option<LinkBitcode>,
 ) {
     let _timer = sess.timer("link_binary");
     let mut tempfiles_for_stdout_output: Vec<PathBuf> = Vec::new();
@@ -394,6 +398,7 @@ pub fn link_binary(
                         path.as_ref(),
                         outputs,
                         codegen_backend,
+                        link_bitcode,
                     );
                 }
             }
@@ -1239,6 +1244,7 @@ fn link_natively(
     tmpdir: &Path,
     outputs: &OutputFilenames,
     codegen_backend: &'static str,
+    link_bitcode: Option<LinkBitcode>,
 ) {
     info!("preparing {:?} to {:?}", crate_type, out_filename);
     let (linker_path, flavor) = linker_and_flavor(sess);
@@ -1302,13 +1308,40 @@ fn link_natively(
     // May have not found libraries in the right formats.
     sess.dcx().abort_if_errors();
 
+    let builtin_bitcode_linker = link_bitcode.filter(|_| {
+        flavor == LinkerFlavor::Llbc
+            && sess.target.llvm_target.as_ref() == "nvptx64-nvidia-cuda"
+            && sess.opts.cg.linker.is_none()
+            && sess.target.linker.is_none()
+            && !sess.opts.cg.link_self_contained.is_linker_disabled()
+    });
+
     // Invoke the system linker
     info!("{cmd:?}");
     let unknown_arg_regex =
         Regex::new(r"(unknown|unrecognized) (command line )?(option|argument)").unwrap();
     let mut prog;
     loop {
-        prog = sess.time("run_linker", || exec_linker(sess, &cmd, out_filename, flavor, tmpdir));
+        prog = sess.time("run_linker", || {
+            if let Some(link) = builtin_bitcode_linker
+                && let Some(inputs) = &cmd.bitcode
+            {
+                if let Err(error) = link(
+                    &inputs.files,
+                    &inputs.exports,
+                    out_filename,
+                    &crate_info.target_cpu,
+                    &crate_info.backend_target_features.join(","),
+                    inputs.optimization.unwrap_or("O0"),
+                    inputs.debug,
+                ) {
+                    sess.dcx().emit_fatal(diagnostics::BitcodeLinkFailed { error });
+                }
+                Ok(Output { status: Default::default(), stdout: vec![], stderr: vec![] })
+            } else {
+                exec_linker(sess, &cmd, out_filename, flavor, tmpdir)
+            }
+        });
         let Ok(ref output) = prog else {
             break;
         };

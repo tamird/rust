@@ -2,13 +2,23 @@
 //! read the arguments that are built up.
 
 use std::ffi::{OsStr, OsString};
+use std::path::PathBuf;
 use std::process::{self, Output};
 use std::{fmt, io, mem};
 
 use rustc_target::spec::LldFlavor;
 
+#[derive(Clone, Default)]
+pub(crate) struct BitcodeInputs {
+    pub files: Vec<PathBuf>,
+    pub exports: Vec<String>,
+    pub optimization: Option<&'static str>,
+    pub debug: bool,
+}
+
 #[derive(Clone)]
 pub(crate) struct Command {
+    pub(crate) bitcode: Option<Box<BitcodeInputs>>,
     program: Program,
     args: Vec<OsString>,
     env: Vec<(OsString, OsString)>,
@@ -39,6 +49,7 @@ impl Command {
     fn _new(program: Program) -> Command {
         Command {
             program,
+            bitcode: None,
             args: Vec::new(),
             env: Vec::new(),
             env_remove: Vec::new(),
