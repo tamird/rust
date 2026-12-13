@@ -100,11 +100,11 @@ the linker.
 
 ## dlltool
 
-On `windows-gnu` targets, this flag controls which dlltool `rustc` invokes to
-generate import libraries when using the [`raw-dylib` link kind](../../reference/items/external-blocks.md#the-link-attribute).
-It takes a path to [the dlltool executable](https://sourceware.org/binutils/docs/binutils/dlltool.html).
-If this flag is not specified, a dlltool executable will be inferred based on
-the host environment and target.
+On `windows-gnu` targets, this flag specifies the path to the
+[`dlltool` executable](https://sourceware.org/binutils/docs/binutils/dlltool.html)
+that `rustc` invokes to generate import libraries for the
+[`raw-dylib` link kind](../../reference/items/external-blocks.md#the-link-attribute).
+If this flag is omitted, `rustc` generates the import libraries itself.
 
 ## dwarf-version
 
