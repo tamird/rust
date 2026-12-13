@@ -313,6 +313,9 @@ fn main() {
     }
 
     rerun_if_changed_anything_in_dir(Path::new("llvm-wrapper"));
+    if components.contains(&"nvptx") {
+        cfg.file("llvm-wrapper/BitcodeLinker.cpp");
+    }
     if components.contains(&"objcopy") {
         cfg.file("llvm-wrapper/ObjCopy.cpp");
     }

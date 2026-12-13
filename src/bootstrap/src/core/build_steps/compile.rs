@@ -1392,35 +1392,8 @@ fn rustc_cargo_env(builder: &Builder<'_>, cargo: &mut Cargo, target: TargetSelec
         cargo.env("CFG_DEFAULT_FRONTEND_JOBS", "2");
     }
 
-    // These conditionals represent a tension between three forces:
-    // - For non-check builds, we need to define some LLVM-related environment
-    //   variables, requiring LLVM to have been built.
-    // - For check builds, we want to avoid building LLVM if possible.
-    // - Check builds and non-check builds should have the same environment if
-    //   possible, to avoid unnecessary rebuilds due to cache-busting (in the same stage).
-    //
-    // If we have either:
-    // - LLVM already locally built
-    // - download-ci-llvm enabled
-    // - LLVM provided externally through a llvm-config
-    //
-    // and we do a check-like build, we run rustc_llvm as normally, to maintain a
-    // consistent environment between check and non-check builds
-    //
-    // However, if neither from the above three bullet points is true, and we do a check-like build,
-    // we skip running rustc_llvm by setting the RUST_CHECK environment variable.
-    //
-    // Note that if download-ci-llvm is enabled, `prebuilt_llvm_output` will *eagerly* download
-    // LLVM from CI, thus making it locally available.
     if builder.config.llvm_enabled(target) {
-        let building_llvm_is_expensive = prebuilt_llvm_output(builder, target).is_none();
-
-        let skip_llvm = cargo.kind().is_check_like() && building_llvm_is_expensive;
-        if skip_llvm {
-            cargo.env("RUST_CHECK", "1");
-        } else {
-            rustc_llvm_env(builder, cargo, target);
-        }
+        configure_llvm_dependency(builder, cargo, target);
     }
 
     // See also the "JEMALLOC_SYS_WITH_LG_PAGE" setting in the tool build step.
@@ -1442,6 +1415,41 @@ fn rustc_cargo_env(builder: &Builder<'_>, cargo: &mut Cargo, target: TargetSelec
     // `rustc_target` crate.
     if builder.config.wasm_panic_unwind_default {
         cargo.env("CFG_WASM_PANIC_UNWIND_DEFAULT", "1");
+    }
+}
+
+pub(super) fn configure_llvm_dependency(
+    builder: &Builder<'_>,
+    cargo: &mut Cargo,
+    target: TargetSelection,
+) {
+    // These conditionals represent a tension between three forces:
+    // - For non-check builds, we need to define some LLVM-related environment
+    //   variables, requiring LLVM to have been built.
+    // - For check builds, we want to avoid building LLVM if possible.
+    // - Check builds and non-check builds should have the same environment if
+    //   possible, to avoid unnecessary rebuilds due to cache-busting (in the same stage).
+    //
+    // If we have either:
+    // - LLVM already locally built
+    // - download-ci-llvm enabled
+    // - LLVM provided externally through a llvm-config
+    //
+    // and we do a check-like build, we run rustc_llvm as normally, to maintain a
+    // consistent environment between check and non-check builds
+    //
+    // However, if neither from the above three bullet points is true, and we do a check-like build,
+    // we skip running rustc_llvm by setting the RUST_CHECK environment variable.
+    //
+    // Note that if download-ci-llvm is enabled, `prebuilt_llvm_output` will *eagerly* download
+    // LLVM from CI, thus making it locally available.
+    let building_llvm_is_expensive = prebuilt_llvm_output(builder, target).is_none();
+
+    let skip_llvm = cargo.kind().is_check_like() && building_llvm_is_expensive;
+    if skip_llvm {
+        cargo.env("RUST_CHECK", "1");
+    } else {
+        rustc_llvm_env(builder, cargo, target);
     }
 }
 

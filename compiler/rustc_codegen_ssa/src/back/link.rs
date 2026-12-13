@@ -311,7 +311,7 @@ pub fn link_binary(
     outputs: &OutputFilenames,
     codegen_backend: &'static str,
 ) {
-    link_binary_with_objcopy(
+    link_binary_with_tools(
         sess,
         archive_builder_builder,
         compiled_modules,
@@ -319,11 +319,20 @@ pub fn link_binary(
         metadata,
         outputs,
         codegen_backend,
-        None,
+        LinkTools::default(),
     );
 }
 
 pub type StripObject = fn(&CStr, u8) -> Result<(), String>;
+
+pub type LinkBitcode =
+    fn(&[PathBuf], &[String], &Path, &str, &str, &str, bool) -> Result<(), String>;
+
+#[derive(Clone, Copy, Default)]
+pub struct LinkTools {
+    pub strip_object: Option<StripObject>,
+    pub link_bitcode: Option<LinkBitcode>,
+}
 
 #[repr(u8)]
 enum ObjectStripMode {
@@ -342,7 +351,7 @@ impl ObjectStripMode {
     }
 }
 
-pub fn link_binary_with_objcopy(
+pub fn link_binary_with_tools(
     sess: &Session,
     archive_builder_builder: &dyn ArchiveBuilderBuilder,
     compiled_modules: CompiledModules,
@@ -350,7 +359,7 @@ pub fn link_binary_with_objcopy(
     metadata: EncodedMetadata,
     outputs: &OutputFilenames,
     codegen_backend: &'static str,
-    strip_object: Option<StripObject>,
+    tools: LinkTools,
 ) {
     let _timer = sess.timer("link_binary");
     let mut tempfiles_for_stdout_output: Vec<PathBuf> = Vec::new();
@@ -435,7 +444,7 @@ pub fn link_binary_with_objcopy(
                         path.as_ref(),
                         outputs,
                         codegen_backend,
-                        strip_object,
+                        tools,
                     );
                 }
             }
@@ -1281,7 +1290,7 @@ fn link_natively(
     tmpdir: &Path,
     outputs: &OutputFilenames,
     codegen_backend: &'static str,
-    strip_object: Option<StripObject>,
+    tools: LinkTools,
 ) {
     info!("preparing {:?} to {:?}", crate_type, out_filename);
     let (linker_path, flavor) = linker_and_flavor(sess);
@@ -1345,13 +1354,40 @@ fn link_natively(
     // May have not found libraries in the right formats.
     sess.dcx().abort_if_errors();
 
+    let builtin_bitcode_linker = tools.link_bitcode.filter(|_| {
+        flavor == LinkerFlavor::Llbc
+            && sess.target.llvm_target.as_ref() == "nvptx64-nvidia-cuda"
+            && sess.opts.cg.linker.is_none()
+            && sess.target.linker.is_none()
+            && !sess.opts.cg.link_self_contained.is_linker_disabled()
+    });
+
     // Invoke the system linker
     info!("{cmd:?}");
     let unknown_arg_regex =
         Regex::new(r"(unknown|unrecognized) (command line )?(option|argument)").unwrap();
     let mut prog;
     loop {
-        prog = sess.time("run_linker", || exec_linker(sess, &cmd, out_filename, flavor, tmpdir));
+        prog = sess.time("run_linker", || {
+            if let Some(link) = builtin_bitcode_linker
+                && let Some(inputs) = &cmd.bitcode
+            {
+                if let Err(error) = link(
+                    &inputs.files,
+                    &inputs.exports,
+                    out_filename,
+                    &crate_info.target_cpu,
+                    &crate_info.backend_target_features.join(","),
+                    inputs.optimization.unwrap_or("O0"),
+                    inputs.debug,
+                ) {
+                    sess.dcx().emit_fatal(diagnostics::BitcodeLinkFailed { error });
+                }
+                Ok(Output { status: Default::default(), stdout: vec![], stderr: vec![] })
+            } else {
+                exec_linker(sess, &cmd, out_filename, flavor, tmpdir)
+            }
+        });
         let Ok(ref output) = prog else {
             break;
         };
@@ -1657,7 +1693,7 @@ fn link_natively(
             (Strip::None, _) => None,
         };
         if let Some(mode) = mode {
-            strip_with_objcopy(sess, out_filename, mode, strip_object);
+            strip_with_objcopy(sess, out_filename, mode, tools.strip_object);
         }
     }
 
@@ -1666,7 +1702,7 @@ fn link_natively(
             // Solaris strip -x keeps the symbol table; LLVM objcopy -x discards locals.
             strip_with_external_utility(sess, "/usr/bin/strip", out_filename, &["-x"]);
         } else {
-            strip_with_objcopy(sess, out_filename, ObjectStripMode::Locals, strip_object);
+            strip_with_objcopy(sess, out_filename, ObjectStripMode::Locals, tools.strip_object);
         }
     }
 

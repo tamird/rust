@@ -207,6 +207,21 @@ pub fn prepare_tool_cargo(
 ) -> CargoCommand {
     let mut cargo = builder::Cargo::new(builder, compiler, mode, source_type, target, cmd_kind);
 
+    if path == "src/tools/llvm-bitcode-linker" {
+        compile::configure_llvm_dependency(builder, &mut cargo, target);
+        // This binary is installed in lib/rustlib/<host>/bin/self-contained.
+        if builder.config.rpath_enabled(target) && helpers::use_host_linker(target) {
+            if target.contains("apple") {
+                cargo.rustflag("-Clink-arg=-Wl,-rpath,@loader_path/../../../..");
+            } else if target.contains("linux")
+                || target.contains("bsd")
+                || target.contains("illumos")
+            {
+                cargo.rustflag("-Clink-arg=-Wl,-rpath,$ORIGIN/../../../..");
+            }
+        }
+    }
+
     let path = PathBuf::from(path);
     let dir = builder.src.join(&path);
     cargo.arg("--manifest-path").arg(dir.join("Cargo.toml"));
@@ -1281,7 +1296,7 @@ impl CommandLineStep for LlvmBitcodeLinker {
             path: "src/tools/llvm-bitcode-linker",
             source_type: SourceType::InTree,
             extra_features: vec![],
-            allow_features: "",
+            allow_features: "extern_types",
             cargo_args: Vec::new(),
             artifact_kind: ToolArtifactKind::Binary,
         })

@@ -7,6 +7,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+rustc_llvm = { path = "../../../compiler/rustc_llvm" }
 anyhow = "1.0"
 tracing = "0.1"
 tracing-subscriber = {version = "0.3.0", features = ["std"] }

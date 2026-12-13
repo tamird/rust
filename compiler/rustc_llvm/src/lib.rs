@@ -7,6 +7,7 @@ use std::{ptr, slice};
 
 use libc::size_t;
 
+pub mod bitcode_linker;
 mod objcopy;
 pub use objcopy::STRIP_OBJECT;
 

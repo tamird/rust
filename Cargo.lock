@@ -2357,6 +2357,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "clap",
+ "rustc_llvm",
  "thiserror 1.0.69",
  "tracing",
  "tracing-subscriber",

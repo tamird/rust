@@ -71,6 +71,7 @@ fn main() -> anyhow::Result<()> {
         .with_ansi(false)
         .init();
 
+    rustc_llvm::initialize_available_targets();
     let mut linker = Session::new(args.target, args.target_cpu, args.target_feature, args.output);
 
     linker.add_exported_symbols(args.export_symbol);

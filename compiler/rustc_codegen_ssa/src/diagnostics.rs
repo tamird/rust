@@ -539,6 +539,12 @@ pub(crate) struct CpuUnsupported {
 }
 
 #[derive(Diagnostic)]
+#[diag("LLVM bitcode linking failed: {$error}")]
+pub(crate) struct BitcodeLinkFailed {
+    pub error: String,
+}
+
+#[derive(Diagnostic)]
 #[diag("processing debug info with `dsymutil` failed: {$status}")]
 #[note("{$output}")]
 pub(crate) struct ProcessingDymutilFailed {

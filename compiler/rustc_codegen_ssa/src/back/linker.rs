@@ -158,7 +158,10 @@ pub(crate) fn get_linker<'a>(
         LinkerFlavor::Msvc(..) => Box::new(MsvcLinker { cmd, sess }) as Box<dyn Linker>,
         LinkerFlavor::EmCc => Box::new(EmLinker { cmd, sess }) as Box<dyn Linker>,
         LinkerFlavor::Bpf => Box::new(BpfLinker { cmd, sess }) as Box<dyn Linker>,
-        LinkerFlavor::Llbc => Box::new(LlbcLinker { cmd, sess }) as Box<dyn Linker>,
+        LinkerFlavor::Llbc => {
+            cmd.bitcode = Some(Box::default());
+            Box::new(LlbcLinker { cmd, sess }) as Box<dyn Linker>
+        }
     }
 }
 
@@ -238,11 +241,18 @@ macro_rules! generate_arg_methods {
         impl $ty {
             #[allow(unused)]
             pub(crate) fn verbatim_args(&mut self, args: impl IntoIterator<Item: AsRef<OsStr>>) -> &mut Self {
-                verbatim_args(self, args)
+                // Only the standalone linker interprets arbitrary arguments from
+                // target specifications, native libraries, and the command line.
+                for arg in args {
+                    let cmd = self.cmd();
+                    cmd.bitcode = None;
+                    cmd.arg(arg);
+                }
+                self
             }
             #[allow(unused)]
             pub(crate) fn verbatim_arg(&mut self, arg: impl AsRef<OsStr>) -> &mut Self {
-                verbatim_args(self, iter::once(arg))
+                self.verbatim_args(iter::once(arg))
             }
             #[allow(unused)]
             pub(crate) fn link_args(&mut self, args: impl IntoIterator<Item: AsRef<OsStr>>) -> &mut Self {
@@ -1823,12 +1833,22 @@ impl<'a> Linker for LlbcLinker<'a> {
     }
 
     fn link_staticlib_by_path(&mut self, path: &Path, _whole_archive: bool) {
+        self.add_object(path);
+    }
+
+    fn add_object(&mut self, path: &Path) {
+        if let Some(inputs) = &mut self.cmd.bitcode {
+            inputs.files.push(path.to_owned());
+        }
         self.link_or_cc_arg(path);
     }
 
     fn debuginfo(&mut self, strip: Strip, _: &[PathBuf]) {
         match strip {
             Strip::None => {
+                if let Some(inputs) = &mut self.cmd.bitcode {
+                    inputs.debug = true;
+                }
                 self.link_arg("--debug");
             }
             Strip::Debuginfo | Strip::Symbols => {}
@@ -1836,14 +1856,18 @@ impl<'a> Linker for LlbcLinker<'a> {
     }
 
     fn optimize(&mut self) {
-        self.link_arg(match self.sess.opts.optimize {
-            OptLevel::No => "-O0",
-            OptLevel::Less => "-O1",
-            OptLevel::More => "-O2",
-            OptLevel::Aggressive => "-O3",
-            OptLevel::Size => "-Os",
-            OptLevel::SizeMin => "-Oz",
-        });
+        let level = match self.sess.opts.optimize {
+            OptLevel::No => "O0",
+            OptLevel::Less => "O1",
+            OptLevel::More => "O2",
+            OptLevel::Aggressive => "O3",
+            OptLevel::Size => "Os",
+            OptLevel::SizeMin => "Oz",
+        };
+        if let Some(inputs) = &mut self.cmd.bitcode {
+            inputs.optimization = Some(level);
+        }
+        self.link_arg(format!("-{level}"));
     }
 
     fn full_relro(&mut self) {}
@@ -1868,6 +1892,9 @@ impl<'a> Linker for LlbcLinker<'a> {
         match _crate_type {
             CrateType::Cdylib => {
                 for sym in symbols {
+                    if let Some(inputs) = &mut self.cmd.bitcode {
+                        inputs.exports.push(sym.name.to_string());
+                    }
                     self.link_args(&["--export-symbol", &sym.name]);
                 }
             }

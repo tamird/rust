@@ -490,13 +490,13 @@ impl CodegenBackend for LlvmCodegenBackend {
         metadata: EncodedMetadata,
         outputs: &OutputFilenames,
     ) {
-        use rustc_codegen_ssa::back::link::link_binary_with_objcopy;
+        use rustc_codegen_ssa::back::link::{LinkTools, link_binary_with_tools};
 
         use crate::back::archive::LlvmArchiveBuilderBuilder;
 
         // Run the linker on any artifacts that resulted from the LLVM run.
         // This should produce either a finished executable or library.
-        link_binary_with_objcopy(
+        link_binary_with_tools(
             sess,
             &LlvmArchiveBuilderBuilder,
             compiled_modules,
@@ -504,7 +504,10 @@ impl CodegenBackend for LlvmCodegenBackend {
             metadata,
             outputs,
             self.name(),
-            rustc_llvm::STRIP_OBJECT,
+            LinkTools {
+                strip_object: rustc_llvm::STRIP_OBJECT,
+                link_bitcode: Some(rustc_llvm::bitcode_linker::link),
+            },
         );
     }
 }
