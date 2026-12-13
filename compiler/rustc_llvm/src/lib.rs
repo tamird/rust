@@ -8,7 +8,7 @@ use std::{ptr, slice};
 use libc::size_t;
 
 mod objcopy;
-pub use objcopy::STRIP_MACHO;
+pub use objcopy::STRIP_OBJECT;
 
 unsafe extern "C" {
     /// Opaque type that allows C++ code to write bytes to a Rust-side buffer,

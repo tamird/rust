@@ -8,12 +8,12 @@
 
 using namespace llvm;
 
-static Error stripMachO(StringRef Executable, uint8_t Mode) {
+static Error stripObject(StringRef Executable, uint8_t Mode) {
   objcopy::ConfigManager Config;
   Config.Common.InputFilename = Executable;
   // The Mach-O writer uses the output basename for the code signing identifier.
   Config.Common.OutputFilename = Executable;
-  // Discriminants of MachOStrip in rustc_codegen_ssa.
+  // Discriminants of ObjectStripMode in rustc_codegen_ssa.
   switch (Mode) {
   case 0:
     Config.Common.StripDebug = true;
@@ -21,12 +21,13 @@ static Error stripMachO(StringRef Executable, uint8_t Mode) {
   case 1:
     Config.Common.StripDebug = true;
     Config.Common.DiscardMode = objcopy::DiscardType::All;
+    Config.ELF.KeepFileSymbols = true;
     break;
   case 2:
     Config.Common.StripAll = true;
     break;
   default:
-    return createStringError("unknown Mach-O strip mode");
+    return createStringError("unknown object strip mode");
   }
 
   // Replace the referent if the linker wrote through an output symlink.
@@ -89,8 +90,8 @@ static Error stripMachO(StringRef Executable, uint8_t Mode) {
   return Error::success();
 }
 
-extern "C" void LLVMRustStripMachO(const char *Executable, uint8_t Mode,
+extern "C" void LLVMRustStripObject(const char *Executable, uint8_t Mode,
                                    RustStringRef Message) {
-  if (Error E = stripMachO(Executable, Mode))
+  if (Error E = stripObject(Executable, Mode))
     RawRustStringOstream(Message) << toString(std::move(E));
 }

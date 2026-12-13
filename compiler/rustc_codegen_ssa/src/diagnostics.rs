@@ -554,7 +554,7 @@ pub(crate) struct UnableToRunDsymutil {
 
 #[derive(Diagnostic)]
 #[diag("stripping `{$path}` failed: {$error}")]
-pub(crate) struct MachOStripFailed<'a> {
+pub(crate) struct ObjectStripFailed<'a> {
     pub path: &'a Path,
     pub error: String,
 }

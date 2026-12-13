@@ -311,7 +311,7 @@ pub fn link_binary(
     outputs: &OutputFilenames,
     codegen_backend: &'static str,
 ) {
-    link_binary_with_macho_strip(
+    link_binary_with_objcopy(
         sess,
         archive_builder_builder,
         compiled_modules,
@@ -323,16 +323,16 @@ pub fn link_binary(
     );
 }
 
-pub type StripMachO = fn(&CStr, u8) -> Result<(), String>;
+pub type StripObject = fn(&CStr, u8) -> Result<(), String>;
 
 #[repr(u8)]
-enum MachOStrip {
+enum ObjectStripMode {
     Debug = 0,
     Locals = 1,
     All = 2,
 }
 
-impl MachOStrip {
+impl ObjectStripMode {
     fn flag(&self) -> &'static str {
         match self {
             Self::Debug => "--strip-debug",
@@ -342,7 +342,7 @@ impl MachOStrip {
     }
 }
 
-pub fn link_binary_with_macho_strip(
+pub fn link_binary_with_objcopy(
     sess: &Session,
     archive_builder_builder: &dyn ArchiveBuilderBuilder,
     compiled_modules: CompiledModules,
@@ -350,7 +350,7 @@ pub fn link_binary_with_macho_strip(
     metadata: EncodedMetadata,
     outputs: &OutputFilenames,
     codegen_backend: &'static str,
-    strip_macho: Option<StripMachO>,
+    strip_object: Option<StripObject>,
 ) {
     let _timer = sess.timer("link_binary");
     let mut tempfiles_for_stdout_output: Vec<PathBuf> = Vec::new();
@@ -435,7 +435,7 @@ pub fn link_binary_with_macho_strip(
                         path.as_ref(),
                         outputs,
                         codegen_backend,
-                        strip_macho,
+                        strip_object,
                     );
                 }
             }
@@ -1281,7 +1281,7 @@ fn link_natively(
     tmpdir: &Path,
     outputs: &OutputFilenames,
     codegen_backend: &'static str,
-    strip_macho: Option<StripMachO>,
+    strip_object: Option<StripObject>,
 ) {
     info!("preparing {:?} to {:?}", crate_type, out_filename);
     let (linker_path, flavor) = linker_and_flavor(sess);
@@ -1647,42 +1647,26 @@ fn link_natively(
 
     if sess.target.is_like_darwin {
         let mode = match (strip, crate_type) {
-            (Strip::Debuginfo, _) => Some(MachOStrip::Debug),
+            (Strip::Debuginfo, _) => Some(ObjectStripMode::Debug),
             // Keep externally visible symbols in dynamic libraries (#93988).
             (
                 Strip::Symbols,
                 CrateType::Dylib | CrateType::Cdylib | CrateType::ProcMacro | CrateType::Sdylib,
-            ) => Some(MachOStrip::Locals),
-            (Strip::Symbols, _) => Some(MachOStrip::All),
+            ) => Some(ObjectStripMode::Locals),
+            (Strip::Symbols, _) => Some(ObjectStripMode::All),
             (Strip::None, _) => None,
         };
         if let Some(mode) = mode {
-            if let Some(strip) = strip_macho {
-                let executable = rustc_fs_util::path_to_c_string(out_filename);
-                if let Err(error) = strip(&executable, mode as u8) {
-                    sess.dcx()
-                        .emit_warn(diagnostics::MachOStripFailed { path: out_filename, error });
-                }
-            } else {
-                strip_with_external_utility(sess, "rust-objcopy", out_filename, &[mode.flag()]);
-            }
+            strip_with_objcopy(sess, out_filename, mode, strip_object);
         }
     }
 
-    if sess.target.is_like_solaris {
-        // Many illumos systems will have both the native 'strip' utility and
-        // the GNU one. Use the native version explicitly and do not rely on
-        // what's in the path.
-        //
-        // If cross-compiling and there is not a native version, then use
-        // `llvm-strip` and hope.
-        let stripcmd = if !sess.host.is_like_solaris { "rust-objcopy" } else { "/usr/bin/strip" };
-        match strip {
-            // Always preserve the symbol table (-x).
-            Strip::Debuginfo => strip_with_external_utility(sess, stripcmd, out_filename, &["-x"]),
-            // Strip::Symbols is handled via the --strip-all linker option.
-            Strip::Symbols => {}
-            Strip::None => {}
+    if sess.target.is_like_solaris && strip == Strip::Debuginfo {
+        if sess.host.is_like_solaris {
+            // Solaris strip -x keeps the symbol table; LLVM objcopy -x discards locals.
+            strip_with_external_utility(sess, "/usr/bin/strip", out_filename, &["-x"]);
+        } else {
+            strip_with_objcopy(sess, out_filename, ObjectStripMode::Locals, strip_object);
         }
     }
 
@@ -1709,6 +1693,22 @@ fn link_natively(
         let mut ab = archive_builder_builder.new_archive_builder(sess);
         ab.add_file(temp_filename, ArchiveEntryKind::Other);
         ab.build(out_filename, None);
+    }
+}
+
+fn strip_with_objcopy(
+    sess: &Session,
+    output: &Path,
+    mode: ObjectStripMode,
+    strip_object: Option<StripObject>,
+) {
+    if let Some(strip) = strip_object {
+        let executable = rustc_fs_util::path_to_c_string(output);
+        if let Err(error) = strip(&executable, mode as u8) {
+            sess.dcx().emit_warn(diagnostics::ObjectStripFailed { path: output, error });
+        }
+    } else {
+        strip_with_external_utility(sess, "rust-objcopy", output, &[mode.flag()]);
     }
 }
 
