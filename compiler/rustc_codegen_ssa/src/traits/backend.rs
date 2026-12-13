@@ -1,7 +1,10 @@
 use std::any::Any;
 use std::hash::Hash;
+use std::path::Path;
+use std::sync::Arc;
 
 use rustc_ast::expand::allocator::AllocatorMethod;
+use rustc_data_structures::profiling::SelfProfilerRef;
 use rustc_data_structures::sync::{DynSend, DynSync};
 use rustc_metadata::EncodedMetadata;
 use rustc_metadata::creader::MetadataLoaderDyn;
@@ -16,6 +19,7 @@ use rustc_structures::CrateType;
 use super::CodegenObject;
 use crate::back::archive::ArArchiveBuilderBuilder;
 use crate::back::link::link_binary;
+use crate::back::write::{CodegenContext, SharedEmitter};
 use crate::{CompiledModules, CrateInfo, ModuleCodegen, TargetConfig};
 
 pub trait BackendTypes {
@@ -35,6 +39,11 @@ pub trait BackendTypes {
     type DIVariable: Copy;
 }
 
+/// An assembler configured for a session and shared by its codegen workers.
+pub type StandaloneAssembler = Arc<
+    dyn Fn(&CodegenContext, &SharedEmitter, &SelfProfilerRef, &str, &[u8], &Path) + Send + Sync,
+>;
+
 pub trait CodegenBackend {
     fn name(&self) -> &'static str;
 
@@ -52,6 +61,11 @@ pub trait CodegenBackend {
                 has_reliable_f128_math: true,
             },
         )
+    }
+
+    /// Prepare an assembler for a backend which emits standalone assembly.
+    fn standalone_assembler(&self, _sess: &Session) -> Option<StandaloneAssembler> {
+        None
     }
 
     fn print(&self, _req: &PrintRequest, _out: &mut String, _sess: &Session) {}

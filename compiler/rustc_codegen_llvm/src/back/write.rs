@@ -51,7 +51,7 @@ pub(crate) fn llvm_err<'a>(dcx: DiagCtxtHandle<'_>, err: LlvmError<'a>) -> ! {
     }
 }
 
-fn write_output_file<'ll>(
+pub(crate) fn write_output_file<'ll>(
     dcx: DiagCtxtHandle<'_>,
     target: &'ll llvm::TargetMachine,
     no_builtins: bool,
@@ -61,6 +61,7 @@ fn write_output_file<'ll>(
     file_type: llvm::FileType,
     self_profiler_ref: &SelfProfilerRef,
     verify_llvm_ir: bool,
+    tpde: llvm::LLVMRustTpdeOptions,
 ) {
     debug!("write_output_file output={:?} dwo_output={:?}", output, dwo_output);
     let output_c = path_to_c_string(output);
@@ -72,7 +73,6 @@ fn write_output_file<'ll>(
         std::ptr::null()
     };
 
-    let tpde = TpdeWrapper::get_instance();
     let result = unsafe {
         llvm::LLVMRustWriteOutputFile(
             target,
@@ -82,7 +82,7 @@ fn write_output_file<'ll>(
             file_type,
             verify_llvm_ir,
             no_builtins,
-            tpde.options().clone(),
+            tpde,
         )
     };
 
@@ -184,6 +184,14 @@ pub(crate) fn target_machine_factory(
     sess: &Session,
     optlvl: config::OptLevel,
 ) -> TargetMachineFactoryFn<LlvmCodegenBackend> {
+    target_machine_factory_with_features(sess, optlvl, &sess.backend_target_features)
+}
+
+pub(crate) fn target_machine_factory_with_features(
+    sess: &Session,
+    optlvl: config::OptLevel,
+    features: &[String],
+) -> TargetMachineFactoryFn<LlvmCodegenBackend> {
     // Self-profile timer for creating a _factory_.
     let _prof_timer = sess.prof.generic_activity("target_machine_factory");
 
@@ -203,7 +211,7 @@ pub(crate) fn target_machine_factory(
 
     let triple = SmallCStr::new(&llvm_util::llvm_target(sess));
     let cpu = SmallCStr::new(llvm_util::target_cpu(sess));
-    let features = CString::new(sess.backend_target_features.join(",")).unwrap();
+    let features = CString::new(features.join(",")).unwrap();
     let abi = SmallCStr::new(sess.target.llvm_abiname.desc());
     let trap_unreachable =
         sess.opts.unstable_opts.trap_unreachable.unwrap_or(sess.target.trap_unreachable);
@@ -1117,6 +1125,7 @@ pub(crate) fn codegen(
                 llvm::FileType::AssemblyFile,
                 prof,
                 config.verify_llvm_ir,
+                TpdeWrapper::get_instance().options().clone(),
             );
             Some(path)
         } else {
@@ -1153,6 +1162,7 @@ pub(crate) fn codegen(
                     llvm::FileType::ObjectFile,
                     prof,
                     config.verify_llvm_ir,
+                    TpdeWrapper::get_instance().options().clone(),
                 );
 
                 (Some(obj_out), dwo_out)

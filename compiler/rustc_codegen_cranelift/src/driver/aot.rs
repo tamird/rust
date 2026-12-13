@@ -5,7 +5,7 @@ use std::convert::Infallible;
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use cranelift_object::{ObjectBuilder, ObjectModule};
@@ -35,7 +35,7 @@ use crate::unwind_module::UnwindModule;
 
 pub(crate) struct AotModule {
     producer: String,
-    global_asm_config: GlobalAsmConfig,
+    global_asm_config: Option<GlobalAsmConfig>,
     module: UnwindModule<ObjectModule>,
     debug_context: Option<DebugContext>,
     codegened_functions: Vec<CodegenedFunction>,
@@ -70,14 +70,13 @@ fn make_module(tcx: TyCtxt<'_>, cgu_name: &str) -> AotModule {
     );
 
     let producer = crate::debuginfo::producer(tcx.sess);
-    let global_asm_config = GlobalAsmConfig::new(tcx.sess);
     let debug_context = DebugContext::new(tcx, module.isa(), false, cgu_name);
     let codegened_functions = vec![];
     let global_asm = String::new();
 
     AotModule {
         producer,
-        global_asm_config,
+        global_asm_config: None,
         module,
         debug_context,
         codegened_functions,
@@ -148,7 +147,11 @@ fn emit_module(
     })
 }
 
-fn codegen_cgu(tcx: TyCtxt<'_>, cgu_name: Symbol) -> AotModule {
+fn codegen_cgu(
+    tcx: TyCtxt<'_>,
+    cgu_name: Symbol,
+    assembler: &OnceLock<GlobalAsmConfig>,
+) -> AotModule {
     let _timer = tcx.prof.generic_activity_with_arg("codegen cgu", cgu_name.as_str());
 
     let cgu = tcx.codegen_unit(cgu_name);
@@ -204,18 +207,26 @@ fn codegen_cgu(tcx: TyCtxt<'_>, cgu_name: Symbol) -> AotModule {
     }
     crate::main_shim::maybe_create_entry_wrapper(tcx, &mut module.module, false, cgu.is_primary());
 
+    if !module.global_asm.is_empty()
+        || module.codegened_functions.iter().any(|function| !function.inline_asm.is_empty())
+    {
+        module.global_asm_config =
+            Some(assembler.get_or_init(|| GlobalAsmConfig::new(tcx.sess)).clone());
+    }
     module
 }
 
 fn compile_cgu(
     prof: &SelfProfilerRef,
     dcx: DiagCtxtHandle<'_>,
-    output_filenames: &OutputFilenames,
+    cgcx: &CodegenContext,
+    emitter: &SharedEmitter,
     should_write_ir: bool,
     mut aot_module: AotModule,
     cgu_name: String,
     kind: ModuleKind,
 ) -> Result<CompiledModule, String> {
+    let output_filenames = &cgcx.output_filenames;
     prof.generic_activity_with_arg("compile functions", &*cgu_name).run(|| {
         cranelift_codegen::timing::set_thread_profiler(Box::new(super::MeasuremeProfiler(
             prof.clone(),
@@ -239,13 +250,18 @@ fn compile_cgu(
 
     let global_asm_object_file =
         prof.generic_activity_with_arg("compile assembly", &*cgu_name).run(|| {
-            if aot_module.global_asm.is_empty() {
+            let Some(assembler) = aot_module.global_asm_config else {
+                assert!(aot_module.global_asm.is_empty());
                 return Ok::<_, String>(None);
-            }
+            };
 
             let global_asm_object_file = output_filenames.temp_path_ext_for_cgu("asm.o", &cgu_name);
             crate::global_asm::compile_global_asm(
-                &aot_module.global_asm_config,
+                assembler,
+                cgcx,
+                emitter,
+                prof,
+                &cgu_name,
                 aot_module.global_asm,
                 &global_asm_object_file,
             )?;
@@ -267,8 +283,10 @@ fn compile_cgu(
     })
 }
 
-#[derive(Copy, Clone)]
-pub(crate) struct AotDriver;
+#[derive(Clone, Default)]
+pub(crate) struct AotDriver {
+    assembler: Arc<OnceLock<GlobalAsmConfig>>,
+}
 
 impl ExtraBackendMethods for AotDriver {
     type Module = AotModule;
@@ -297,7 +315,7 @@ impl ExtraBackendMethods for AotDriver {
             dep_node,
             tcx,
             || {
-                let aot_module = codegen_cgu(tcx, cgu_name);
+                let aot_module = codegen_cgu(tcx, cgu_name, &self.assembler);
                 ModuleCodegen::new_regular(cgu_name.as_str().to_owned(), aot_module)
             },
             Some(rustc_middle::dep_graph::hash_result),
@@ -376,7 +394,8 @@ impl WriteBackendMethods for AotDriver {
         compile_cgu(
             prof,
             dcx.handle(),
-            &cgcx.output_filenames,
+            cgcx,
+            shared_emitter,
             config.emit_ir,
             module.module_llvm,
             module.name,

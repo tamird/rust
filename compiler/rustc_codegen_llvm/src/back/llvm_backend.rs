@@ -15,7 +15,9 @@ use rustc_codegen_ssa::back::write::{
     CodegenContext, FatLtoInput, ModuleConfig, SharedEmitter, TargetMachineFactoryConfig,
     TargetMachineFactoryFn, ThinLtoInput,
 };
-use rustc_codegen_ssa::traits::{CodegenBackend, ExtraBackendMethods, WriteBackendMethods};
+use rustc_codegen_ssa::traits::{
+    CodegenBackend, ExtraBackendMethods, StandaloneAssembler, WriteBackendMethods,
+};
 use rustc_codegen_ssa::{
     CachedModuleCodegen, CompiledModule, CompiledModules, CrateInfo, ModuleCodegen, TargetConfig,
     target_features,
@@ -307,6 +309,68 @@ impl CodegenBackend for LlvmCodegenBackend {
         };
 
         (init, config)
+    }
+
+    fn standalone_assembler(&self, sess: &Session) -> Option<StandaloneAssembler> {
+        llvm_util::init(sess);
+        let mut features = llvm_util::base_llvm_features(sess);
+        target_features::flag_to_backend_features(
+            sess,
+            llvm_util::extend_with_llvm_features_for_rust_feature(sess, &mut features),
+        );
+        let triple =
+            rustc_data_structures::small_c_str::SmallCStr::new(&llvm_util::llvm_target(sess));
+        let cpu = llvm_util::target_cpu(sess).to_owned();
+        let tm = back::write::target_machine_factory_with_features(sess, OptLevel::No, &features);
+        let features = features.join(",");
+        Some(std::sync::Arc::new(move |cgcx, emitter, prof, name, asm, path| {
+            let dcx = DiagCtxt::new(Box::new(emitter.clone()));
+            let tm = tm(
+                dcx.handle(),
+                TargetMachineFactoryConfig {
+                    split_dwarf_file: None,
+                    output_obj_file: Some(path.to_owned()),
+                },
+            );
+            // The assembly-only module needs the same triple and data layout as
+            // the target machine. It contains no Rust IR or debug metadata.
+            let module = unsafe {
+                let llcx_raw = create_context_and_set_fewer_names(true);
+                let llcx = llvm::wrap_llcx(llcx_raw);
+                let llmod = llvm::LLVMModuleCreateWithNameInContext(c"global_asm".as_ptr(), llcx);
+                llvm::LLVMRustSetNormalizedTarget(llmod, triple.as_ptr());
+                llvm::LLVMRustSetDataLayoutFromTargetMachine(llmod, tm.raw());
+                ModuleLlvm {
+                    llmod_raw: llmod.llmod_raw(),
+                    llcx_raw,
+                    tm: ManuallyDrop::new(tm),
+                    thin_lto_buffer: OnceCell::new(),
+                }
+            };
+            let module = ModuleCodegen::new_regular(name, module);
+            module.module_llvm.with_module_refs(|ModuleRefs { llcx, llmod, tm, .. }| {
+                let _handlers = back::write::DiagnosticHandlers::new(
+                    cgcx,
+                    emitter,
+                    llcx,
+                    &module,
+                    back::write::CodegenDiagnosticsStage::Codegen,
+                );
+                llvm::append_module_inline_asm(llmod, asm, &features, &cpu);
+                back::write::write_output_file(
+                    dcx.handle(),
+                    tm,
+                    false,
+                    llmod,
+                    path,
+                    None,
+                    llvm::FileType::ObjectFile,
+                    prof,
+                    false,
+                    llvm::LLVMRustTpdeOptions::NONE,
+                );
+            });
+        }))
     }
 
     fn print(&self, req: &PrintRequest, out: &mut String, sess: &Session) {

@@ -7,13 +7,17 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use rustc_ast::{InlineAsmOptions, InlineAsmTemplatePiece};
-use rustc_codegen_ssa::traits::{AsmCodegenMethods, GlobalAsmOperandRef};
+use rustc_codegen_ssa::back::write::{CodegenContext, SharedEmitter};
+use rustc_codegen_ssa::traits::{AsmCodegenMethods, GlobalAsmOperandRef, StandaloneAssembler};
+use rustc_data_structures::profiling::SelfProfilerRef;
+use rustc_data_structures::sync::IntoDynSyncSend;
+use rustc_interface::util::get_codegen_backend;
 use rustc_middle::mir::interpret::{GlobalAlloc, PointerArithmetic, Scalar as ConstScalar};
 use rustc_middle::ty::TyCtxt;
 use rustc_middle::ty::layout::{
     FnAbiError, FnAbiOfHelpers, FnAbiRequest, HasTyCtxt, HasTypingEnv, LayoutError, LayoutOfHelpers,
 };
-use rustc_session::Session;
+use rustc_session::{EarlyDiagCtxt, Session};
 use rustc_target::asm::InlineAsmArch;
 
 use crate::prelude::*;
@@ -188,34 +192,45 @@ fn codegen_global_asm_inner<'tcx>(
     }
 }
 
-#[derive(Debug)]
-pub(crate) struct GlobalAsmConfig {
-    assembler: PathBuf,
-    target: String,
+#[derive(Clone)]
+pub(crate) enum GlobalAsmConfig {
+    Gnu(PathBuf),
+    Llvm(IntoDynSyncSend<StandaloneAssembler>),
 }
 
 impl GlobalAsmConfig {
     pub(crate) fn new(sess: &Session) -> Self {
-        GlobalAsmConfig {
-            assembler: crate::toolchain::get_toolchain_binary(sess, "as"),
-            target: match &sess.opts.target_triple {
-                rustc_target::spec::TargetTuple::TargetTuple(tuple) => tuple.clone(),
-                rustc_target::spec::TargetTuple::TargetJson { path_for_rustdoc, .. } => {
-                    path_for_rustdoc.to_str().unwrap().to_owned()
-                }
-            },
+        if option_env!("CG_CLIF_FORCE_GNU_AS").is_some() {
+            return Self::Gnu(crate::toolchain::get_toolchain_binary(sess, "as"));
         }
+        let dcx = EarlyDiagCtxt::new(sess.opts.error_format);
+        let llvm = get_codegen_backend(&dcx, &sess.opts.sysroot, Some("llvm"), &sess.target);
+        let assembler = llvm.standalone_assembler(sess).unwrap_or_else(|| {
+            sess.dcx().fatal("the LLVM codegen backend does not provide an assembler")
+        });
+        Self::Llvm(IntoDynSyncSend(assembler))
     }
 }
 
 pub(crate) fn compile_global_asm(
-    config: &GlobalAsmConfig,
+    config: GlobalAsmConfig,
+    cgcx: &CodegenContext,
+    emitter: &SharedEmitter,
+    prof: &SelfProfilerRef,
+    cgu: &str,
     global_asm: String,
     global_asm_object_file: &Path,
 ) -> Result<(), String> {
     assert!(!global_asm.is_empty());
 
-    // Remove all LLVM style comments
+    let assembler = match config {
+        GlobalAsmConfig::Llvm(assemble) => {
+            assemble(cgcx, emitter, prof, cgu, global_asm.as_bytes(), global_asm_object_file);
+            return Ok(());
+        }
+        GlobalAsmConfig::Gnu(path) => path,
+    };
+    // GNU as does not accept LLVM-style line comments.
     let mut global_asm = global_asm
         .lines()
         .map(|line| if let Some(index) = line.find("//") { &line[0..index] } else { line })
@@ -223,70 +238,16 @@ pub(crate) fn compile_global_asm(
         .join("\n");
     global_asm.push('\n');
 
-    // Assemble `global_asm`
-    if option_env!("CG_CLIF_FORCE_GNU_AS").is_some() {
-        let mut child = Command::new(&config.assembler)
-            .arg("-o")
-            .arg(&global_asm_object_file)
-            .stdin(Stdio::piped())
-            .spawn()
-            .expect("Failed to spawn `as`.");
-        child.stdin.take().unwrap().write_all(global_asm.as_bytes()).unwrap();
-        let status = child.wait().expect("Failed to wait for `as`.");
-        if !status.success() {
-            return Err(format!("Failed to assemble `{}`", global_asm));
-        }
-    } else {
-        // Escape { and }
-        let global_asm = global_asm.replace('{', "{{").replace('}', "}}");
-
-        let mut child = Command::new(std::env::current_exe().unwrap())
-            // Avoid a warning about the jobserver fd not being passed
-            .env_remove("CARGO_MAKEFLAGS")
-            .arg("--target")
-            .arg(&config.target)
-            .arg("--crate-type")
-            .arg("staticlib")
-            .arg("--emit")
-            .arg("obj")
-            .arg("-o")
-            .arg(&global_asm_object_file)
-            .arg("-")
-            .arg("-Abad_asm_style")
-            .arg("-Zcodegen-backend=llvm")
-            // JSON targets currently require `-Zunstable-options`
-            // Tracking issue: https://github.com/rust-lang/rust/issues/151528
-            .arg("-Zunstable-options")
-            .stdin(Stdio::piped())
-            .spawn()
-            .expect("Failed to spawn `as`.");
-        let mut stdin = child.stdin.take().unwrap();
-        stdin
-            .write_all(
-                br####"
-                #![feature(decl_macro, no_core, rustc_attrs)]
-                #![allow(internal_features)]
-                #![no_core]
-                #[rustc_builtin_macro]
-                #[rustc_macro_transparency = "semiopaque"]
-                macro global_asm() { /* compiler built-in */ }
-                global_asm!(r###"
-                "####,
-            )
-            .unwrap();
-        stdin.write_all(global_asm.as_bytes()).unwrap();
-        stdin
-            .write_all(
-                br####"
-                "###);
-                "####,
-            )
-            .unwrap();
-        std::mem::drop(stdin);
-        let status = child.wait().expect("Failed to wait for `as`.");
-        if !status.success() {
-            return Err(format!("Failed to assemble `{}`", global_asm));
-        }
+    let mut child = Command::new(assembler)
+        .arg("-o")
+        .arg(global_asm_object_file)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("Failed to spawn `as`.");
+    child.stdin.take().unwrap().write_all(global_asm.as_bytes()).unwrap();
+    let status = child.wait().expect("Failed to wait for `as`.");
+    if !status.success() {
+        return Err(format!("Failed to assemble `{}`", global_asm));
     }
 
     Ok(())

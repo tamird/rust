@@ -2,8 +2,7 @@ use std::any::Any;
 use std::collections::BTreeMap;
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::{env, thread};
 
 use rand::{RngCore, rng};
@@ -380,19 +379,30 @@ internal compiler error: query cycle handler thread panicked, aborting process";
 }
 
 fn load_backend_from_dylib(early_dcx: &EarlyDiagCtxt, path: &Path) -> MakeBackendFn {
-    match unsafe { load_symbol_from_dylib::<MakeBackendFn>(path, "__rustc_codegen_backend") } {
-        Ok(backend_sym) => backend_sym,
-        Err(DylibError::DlOpen(path, err)) => {
-            let err = format!("couldn't load codegen backend {path}{err}");
-            early_dcx.early_fatal(err);
+    // Distinct compiler sessions and auxiliary tools can select different
+    // backends. Only the constructor belongs to the process-wide library.
+    static LOADED: Mutex<BTreeMap<PathBuf, Arc<OnceLock<MakeBackendFn>>>> =
+        Mutex::new(BTreeMap::new());
+    let path = rustc_fs_util::try_canonicalize(path).unwrap_or_else(|err| {
+        early_dcx.early_fatal(format!("couldn't resolve codegen backend {}: {err}", path.display()))
+    });
+    let slot = Arc::clone(LOADED.lock().unwrap().entry(path.clone()).or_default());
+    // SAFETY: external backends must link against this version of rustc_driver.
+    *slot.get_or_init(|| {
+        match unsafe { load_symbol_from_dylib::<MakeBackendFn>(&path, "__rustc_codegen_backend") } {
+            Ok(backend_sym) => backend_sym,
+            Err(DylibError::DlOpen(path, err)) => {
+                let err = format!("couldn't load codegen backend {path}{err}");
+                early_dcx.early_fatal(err);
+            }
+            Err(DylibError::DlSym(_path, err)) => {
+                let e = format!(
+                    "`__rustc_codegen_backend` symbol lookup in the codegen backend failed{err}",
+                );
+                early_dcx.early_fatal(e);
+            }
         }
-        Err(DylibError::DlSym(_path, err)) => {
-            let e = format!(
-                "`__rustc_codegen_backend` symbol lookup in the codegen backend failed{err}",
-            );
-            early_dcx.early_fatal(e);
-        }
-    }
+    })
 }
 
 /// Get the codegen backend based on the name and specified sysroot.
@@ -404,29 +414,18 @@ pub fn get_codegen_backend(
     backend_name: Option<&str>,
     target: &Target,
 ) -> Box<dyn CodegenBackend> {
-    static LOAD: OnceLock<unsafe fn() -> Box<dyn CodegenBackend>> = OnceLock::new();
-
-    let load = LOAD.get_or_init(|| {
-        let backend = backend_name
-            .or(target.default_codegen_backend.as_deref())
-            .or(option_env!("CFG_DEFAULT_CODEGEN_BACKEND"))
-            .unwrap_or("dummy");
-
-        match backend {
-            filename if filename.contains('.') => {
-                load_backend_from_dylib(early_dcx, filename.as_ref())
-            }
-            "dummy" => || Box::new(DummyCodegenBackend),
-            #[cfg(feature = "llvm")]
-            "llvm" => rustc_codegen_llvm::LlvmCodegenBackend::new,
-            backend_name => get_codegen_sysroot(early_dcx, sysroot, backend_name),
-        }
-    });
-
-    // SAFETY: In case of a builtin codegen backend this is safe. In case of an external codegen
-    // backend we hope that the backend links against the same rustc_driver version. If this is not
-    // the case, we get UB.
-    unsafe { load() }
+    let backend = backend_name
+        .or(target.default_codegen_backend.as_deref())
+        .or(option_env!("CFG_DEFAULT_CODEGEN_BACKEND"))
+        .unwrap_or("dummy");
+    let make_backend: MakeBackendFn = match backend {
+        filename if filename.contains('.') => load_backend_from_dylib(early_dcx, filename.as_ref()),
+        "dummy" => || Box::new(DummyCodegenBackend),
+        #[cfg(feature = "llvm")]
+        "llvm" => rustc_codegen_llvm::LlvmCodegenBackend::new,
+        name => get_codegen_sysroot(early_dcx, sysroot, name),
+    };
+    make_backend()
 }
 
 pub struct DummyCodegenBackend;
@@ -574,17 +573,6 @@ fn get_codegen_sysroot(
     sysroot: &Sysroot,
     backend_name: &str,
 ) -> MakeBackendFn {
-    // For now we only allow this function to be called once as it'll dlopen a
-    // few things, which seems to work best if we only do that once. In
-    // general this assertion never trips due to the once guard in `get_codegen_backend`,
-    // but there's a few manual calls to this function in this file we protect
-    // against.
-    static LOADED: AtomicBool = AtomicBool::new(false);
-    assert!(
-        !LOADED.fetch_or(true, Ordering::SeqCst),
-        "cannot load the default codegen backend twice"
-    );
-
     let target = host_tuple();
 
     let sysroot = sysroot

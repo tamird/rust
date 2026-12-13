@@ -28,6 +28,10 @@ pub(crate) struct LLVMRustTpdeOptions {
     plugin: Option<LLVMGetPassPluginInfoFn>,
 }
 
+impl LLVMRustTpdeOptions {
+    pub(crate) const NONE: Self = Self { mode: LLVMRustTpdeMode::None, plugin: None };
+}
+
 pub(crate) struct TpdeWrapper {
     options: LLVMRustTpdeOptions,
     // Keep the dynamic library loaded while the function pointers are used.
@@ -58,10 +62,7 @@ impl TpdeWrapper {
         let wrapper = TPDE_INSTANCE.get_or_try_init(|| {
             let w = match mode {
                 Some(mode) => Self::call_dynamic(sysroot, mode)?,
-                None => Self {
-                    options: LLVMRustTpdeOptions { mode: LLVMRustTpdeMode::None, plugin: None },
-                    _lib: None,
-                },
+                None => Self { options: LLVMRustTpdeOptions::NONE, _lib: None },
             };
             Ok::<_, TpdeLibraryError>(w)
         })?;
