@@ -3,7 +3,7 @@
 
 // Test that -Cstrip correctly strips/preserves debuginfo and symbols.
 
-use run_make_support::{bin_name, is_darwin, llvm_dwarfdump, llvm_nm, rustc};
+use run_make_support::{bin_name, is_darwin, llvm_dwarfdump, llvm_nm, run, rustc};
 
 fn main() {
     // We use DW_ (the start of any DWARF name) to check that some debuginfo is present.
@@ -36,7 +36,8 @@ fn main() {
 
     // -Cstrip=symbols should strip symbols and strip debuginfo.
     rustc().arg("hello.rs").arg("-Cdebuginfo=2").arg("-Cstrip=symbols").run();
-    llvm_nm().input(binary).run().assert_stderr_not_contains(test_symbol);
+    llvm_nm().input(binary).run().assert_stdout_not_contains(test_symbol);
+    run("hello");
     if do_debuginfo_check {
         llvm_dwarfdump().input(binary).run().assert_stdout_not_contains(dwarf_indicator);
     }

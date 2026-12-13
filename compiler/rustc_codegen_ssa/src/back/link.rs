@@ -1,7 +1,7 @@
 mod raw_dylib;
 
 use std::collections::BTreeSet;
-use std::ffi::OsString;
+use std::ffi::{CStr, OsString};
 use std::fs::{File, OpenOptions, read};
 use std::io::{BufReader, BufWriter, Write};
 use std::ops::{ControlFlow, Deref};
@@ -311,6 +311,47 @@ pub fn link_binary(
     outputs: &OutputFilenames,
     codegen_backend: &'static str,
 ) {
+    link_binary_with_macho_strip(
+        sess,
+        archive_builder_builder,
+        compiled_modules,
+        crate_info,
+        metadata,
+        outputs,
+        codegen_backend,
+        None,
+    );
+}
+
+pub type StripMachO = fn(&CStr, u8) -> Result<(), String>;
+
+#[repr(u8)]
+enum MachOStrip {
+    Debug = 0,
+    Locals = 1,
+    All = 2,
+}
+
+impl MachOStrip {
+    fn flag(&self) -> &'static str {
+        match self {
+            Self::Debug => "--strip-debug",
+            Self::Locals => "--discard-all",
+            Self::All => "--strip-all",
+        }
+    }
+}
+
+pub fn link_binary_with_macho_strip(
+    sess: &Session,
+    archive_builder_builder: &dyn ArchiveBuilderBuilder,
+    compiled_modules: CompiledModules,
+    crate_info: CrateInfo,
+    metadata: EncodedMetadata,
+    outputs: &OutputFilenames,
+    codegen_backend: &'static str,
+    strip_macho: Option<StripMachO>,
+) {
     let _timer = sess.timer("link_binary");
     let mut tempfiles_for_stdout_output: Vec<PathBuf> = Vec::new();
     let mut rmeta_link_cache = RmetaLinkCache::default();
@@ -394,6 +435,7 @@ pub fn link_binary(
                         path.as_ref(),
                         outputs,
                         codegen_backend,
+                        strip_macho,
                     );
                 }
             }
@@ -1239,6 +1281,7 @@ fn link_natively(
     tmpdir: &Path,
     outputs: &OutputFilenames,
     codegen_backend: &'static str,
+    strip_macho: Option<StripMachO>,
 ) {
     info!("preparing {:?} to {:?}", crate_type, out_filename);
     let (linker_path, flavor) = linker_and_flavor(sess);
@@ -1603,21 +1646,26 @@ fn link_natively(
     let strip = sess.opts.cg.strip;
 
     if sess.target.is_like_darwin {
-        let stripcmd = "rust-objcopy";
-        match (strip, crate_type) {
-            (Strip::Debuginfo, _) => {
-                strip_with_external_utility(sess, stripcmd, out_filename, &["--strip-debug"])
-            }
-
-            // Per the manpage, --discard-all is the maximum safe strip level for dynamic libraries. (#93988)
+        let mode = match (strip, crate_type) {
+            (Strip::Debuginfo, _) => Some(MachOStrip::Debug),
+            // Keep externally visible symbols in dynamic libraries (#93988).
             (
                 Strip::Symbols,
                 CrateType::Dylib | CrateType::Cdylib | CrateType::ProcMacro | CrateType::Sdylib,
-            ) => strip_with_external_utility(sess, stripcmd, out_filename, &["--discard-all"]),
-            (Strip::Symbols, _) => {
-                strip_with_external_utility(sess, stripcmd, out_filename, &["--strip-all"])
+            ) => Some(MachOStrip::Locals),
+            (Strip::Symbols, _) => Some(MachOStrip::All),
+            (Strip::None, _) => None,
+        };
+        if let Some(mode) = mode {
+            if let Some(strip) = strip_macho {
+                let executable = rustc_fs_util::path_to_c_string(out_filename);
+                if let Err(error) = strip(&executable, mode as u8) {
+                    sess.dcx()
+                        .emit_warn(diagnostics::MachOStripFailed { path: out_filename, error });
+                }
+            } else {
+                strip_with_external_utility(sess, "rust-objcopy", out_filename, &[mode.flag()]);
             }
-            (Strip::None, _) => {}
         }
     }
 

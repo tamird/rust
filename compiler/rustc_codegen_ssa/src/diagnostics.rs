@@ -553,6 +553,13 @@ pub(crate) struct UnableToRunDsymutil {
 }
 
 #[derive(Diagnostic)]
+#[diag("stripping `{$path}` failed: {$error}")]
+pub(crate) struct MachOStripFailed<'a> {
+    pub path: &'a Path,
+    pub error: String,
+}
+
+#[derive(Diagnostic)]
 #[diag("stripping debug info with `{$util}` failed: {$status}")]
 #[note("{$output}")]
 pub(crate) struct StrippingDebugInfoFailed<'a> {
