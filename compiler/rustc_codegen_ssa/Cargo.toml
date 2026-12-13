@@ -3,6 +3,9 @@ name = "rustc_codegen_ssa"
 version = "0.0.0"
 edition = "2024"
 
+[features]
+llvm = ["dep:rustc_llvm"]
+
 [dependencies]
 # tidy-alphabetical-start
 ar_archive_writer = "0.5"
@@ -26,6 +29,7 @@ rustc_hir = { path = "../rustc_hir" }
 rustc_incremental = { path = "../rustc_incremental" }
 rustc_index = { path = "../rustc_index" }
 rustc_lint_defs = { path = "../rustc_lint_defs" }
+rustc_llvm = { path = "../rustc_llvm", optional = true }
 rustc_macros = { path = "../rustc_macros" }
 rustc_metadata = { path = "../rustc_metadata" }
 rustc_middle = { path = "../rustc_middle" }

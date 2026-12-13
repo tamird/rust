@@ -636,19 +636,6 @@ impl CommandLineStep for Rustc {
                 }
             }
 
-            if builder.config.llvm_enabled(target_compiler.host)
-                && builder.config.llvm_tools_enabled
-            {
-                let src_dir = builder.sysroot_target_bindir(target_compiler, target);
-                let llvm_objcopy = exe("llvm-objcopy", target_compiler.host);
-                let rust_objcopy = exe("rust-objcopy", target_compiler.host);
-                builder.copy_link(
-                    &src_dir.join(&llvm_objcopy),
-                    &dst_dir.join(&rust_objcopy),
-                    FileType::Executable,
-                );
-            }
-
             if builder.tool_enabled("wasm-component-ld") {
                 let src_dir = builder.sysroot_target_bindir(target_compiler, target);
                 let ld = exe("wasm-component-ld", target_compiler.host);
