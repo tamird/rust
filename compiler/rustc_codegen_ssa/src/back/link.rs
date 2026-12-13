@@ -1,7 +1,7 @@
 mod raw_dylib;
 
 use std::collections::BTreeSet;
-use std::ffi::OsString;
+use std::ffi::{CStr, OsString};
 use std::fs::{File, OpenOptions, read};
 use std::io::{BufReader, BufWriter, Write};
 use std::ops::{ControlFlow, Deref};
@@ -311,6 +311,28 @@ pub fn link_binary(
     outputs: &OutputFilenames,
     codegen_backend: &'static str,
 ) {
+    link_binary_with_dsymutil(
+        sess,
+        archive_builder_builder,
+        compiled_modules,
+        crate_info,
+        metadata,
+        outputs,
+        codegen_backend,
+        None,
+    );
+}
+
+pub fn link_binary_with_dsymutil(
+    sess: &Session,
+    archive_builder_builder: &dyn ArchiveBuilderBuilder,
+    compiled_modules: CompiledModules,
+    crate_info: CrateInfo,
+    metadata: EncodedMetadata,
+    outputs: &OutputFilenames,
+    codegen_backend: &'static str,
+    bundled_dsymutil: Option<fn(&CStr) -> i32>,
+) {
     let _timer = sess.timer("link_binary");
     let mut tempfiles_for_stdout_output: Vec<PathBuf> = Vec::new();
     let mut rmeta_link_cache = RmetaLinkCache::default();
@@ -394,6 +416,7 @@ pub fn link_binary(
                         path.as_ref(),
                         outputs,
                         codegen_backend,
+                        bundled_dsymutil,
                     );
                 }
             }
@@ -1223,6 +1246,30 @@ fn report_linker_output(
     }
 }
 
+fn link_dsym(sess: &Session, executable: &Path, bundled_dsymutil: Option<fn(&CStr) -> i32>) {
+    if let Some(run) = bundled_dsymutil {
+        let executable = rustc_fs_util::path_to_c_string(executable);
+        let status = run(&executable);
+        if status != 0 {
+            sess.dcx().emit_warn(diagnostics::BundledDsymutilFailed { status });
+        }
+        return;
+    }
+
+    match Command::new("dsymutil").arg(executable).output() {
+        Ok(prog) if !prog.status.success() => {
+            let mut output = prog.stderr;
+            output.extend_from_slice(&prog.stdout);
+            sess.dcx().emit_warn(diagnostics::ProcessingDymutilFailed {
+                status: prog.status,
+                output: escape_string(&output),
+            });
+        }
+        Ok(_) => {}
+        Err(error) => sess.dcx().emit_fatal(diagnostics::UnableToRunDsymutil { error }),
+    }
+}
+
 /// Create a dynamic library or executable.
 ///
 /// This will invoke the system linker/cc to create the resulting file. This links to all upstream
@@ -1239,6 +1286,7 @@ fn link_natively(
     tmpdir: &Path,
     outputs: &OutputFilenames,
     codegen_backend: &'static str,
+    bundled_dsymutil: Option<fn(&CStr) -> i32>,
 ) {
     info!("preparing {:?} to {:?}", crate_type, out_filename);
     let (linker_path, flavor) = linker_and_flavor(sess);
@@ -1566,24 +1614,9 @@ fn link_natively(
         // doesn't actually have any debug information, then we skip this step.
         SplitDebuginfo::Packed if sess.opts.debuginfo == DebugInfo::None => {}
 
-        // On macOS the external `dsymutil` tool is used to create the packed
-        // debug information. Note that this will read debug information from
-        // the objects on the filesystem which we'll clean up later.
+        // The debug map references object files that are removed after this step.
         SplitDebuginfo::Packed if sess.target.is_like_darwin => {
-            let prog = Command::new("dsymutil").arg(out_filename).output();
-            match prog {
-                Ok(prog) => {
-                    if !prog.status.success() {
-                        let mut output = prog.stderr.clone();
-                        output.extend_from_slice(&prog.stdout);
-                        sess.dcx().emit_warn(diagnostics::ProcessingDymutilFailed {
-                            status: prog.status,
-                            output: escape_string(&output),
-                        });
-                    }
-                }
-                Err(error) => sess.dcx().emit_fatal(diagnostics::UnableToRunDsymutil { error }),
-            }
+            link_dsym(sess, out_filename, bundled_dsymutil);
         }
 
         // On MSVC packed debug information is produced by the linker itself so

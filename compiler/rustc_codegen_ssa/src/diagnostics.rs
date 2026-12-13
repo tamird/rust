@@ -547,6 +547,12 @@ pub(crate) struct ProcessingDymutilFailed {
 }
 
 #[derive(Diagnostic)]
+#[diag("the bundled LLVM dsymutil driver returned status {$status}")]
+pub(crate) struct BundledDsymutilFailed {
+    pub status: i32,
+}
+
+#[derive(Diagnostic)]
 #[diag("unable to run `dsymutil`: {$error}")]
 pub(crate) struct UnableToRunDsymutil {
     pub error: Error,

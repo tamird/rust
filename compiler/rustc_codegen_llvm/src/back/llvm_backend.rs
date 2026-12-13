@@ -490,13 +490,13 @@ impl CodegenBackend for LlvmCodegenBackend {
         metadata: EncodedMetadata,
         outputs: &OutputFilenames,
     ) {
-        use rustc_codegen_ssa::back::link::link_binary;
+        use rustc_codegen_ssa::back::link::link_binary_with_dsymutil;
 
         use crate::back::archive::LlvmArchiveBuilderBuilder;
 
         // Run the linker on any artifacts that resulted from the LLVM run.
         // This should produce either a finished executable or library.
-        link_binary(
+        link_binary_with_dsymutil(
             sess,
             &LlvmArchiveBuilderBuilder,
             compiled_modules,
@@ -504,6 +504,7 @@ impl CodegenBackend for LlvmCodegenBackend {
             metadata,
             outputs,
             self.name(),
+            rustc_llvm::BUNDLED_DSYMUTIL,
         );
     }
 }

@@ -166,6 +166,7 @@ fn is_libstdcxx_cxx11_abi_flag(flag: &str) -> bool {
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(llvm_dsymutil)");
     if cfg!(feature = "check_only") {
         return;
     }
@@ -312,6 +313,10 @@ fn main() {
     }
 
     rerun_if_changed_anything_in_dir(Path::new("llvm-wrapper"));
+    let dsymutil_dir = tracked_env_var_os("LLVM_DSYMUTIL_LIB_DIR").map(PathBuf::from);
+    if dsymutil_dir.is_some() {
+        cfg.file("llvm-wrapper/Dsymutil.cpp");
+    }
     cfg.file("llvm-wrapper/PassWrapper.cpp")
         .file("llvm-wrapper/RustWrapper.cpp")
         .file("llvm-wrapper/CoverageMappingWrapper.cpp")
@@ -320,6 +325,18 @@ fn main() {
         .cpp(true)
         .cpp_link_stdlib(None) // we handle this below
         .compile("llvm-wrapper");
+
+    if let Some(dir) = &dsymutil_dir {
+        let archive = dir.join("libdsymutil.a");
+        assert!(archive.is_file(), "missing {}", archive.display());
+        println!("cargo:rerun-if-changed={}", archive.display());
+        println!("cargo:rustc-link-search=native={}", dir.display());
+        println!("cargo:rustc-link-lib=static=dsymutil");
+        println!("cargo:rustc-cfg=llvm_dsymutil");
+        if target.contains("apple") {
+            println!("cargo:rustc-link-lib=framework=CoreFoundation");
+        }
+    }
 
     let (llvm_kind, llvm_link_arg) = detect_llvm_link();
 
@@ -371,6 +388,9 @@ fn main() {
         }
         println!("cargo:rustc-link-lib=z");
         println!("cargo:rustc-link-lib=execinfo");
+    }
+    if dsymutil_dir.is_some() {
+        cmd.args(["all-targets", "dwarflinkerclassic", "dwarflinkerparallel", "option"]);
     }
     cmd.args(&components);
 
