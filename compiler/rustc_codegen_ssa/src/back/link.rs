@@ -679,14 +679,17 @@ fn link_rlib<'a>(
         }
     }
 
-    // On Windows, we add the raw-dylib import libraries to the rlibs already.
-    // But on ELF, this is not possible, as a shared object cannot be a member of a static library.
-    // Instead, we add all raw-dylibs to the final link on ELF.
-    if sess.target.is_like_windows {
+    // GNU ld can leave import addresses unresolved when separate archives contain
+    // short imports from the same DLL. Keep MinGW imports in crate metadata until
+    // we can emit one import library per DLL for the entire link or staticlib.
+    // On ELF the stubs are shared objects, which cannot be archive members.
+    if sess.target.is_like_windows
+        && (sess.target.is_like_msvc || flavor == RlibFlavor::StaticlibBase)
+    {
         for output_path in raw_dylib::create_raw_dylib_dll_import_libs(
             sess,
             archive_builder_builder,
-            crate_info.used_libraries.iter(),
+            raw_dylib::windows_imports(sess, crate_info),
             tmpdir.as_ref(),
             true,
         ) {
@@ -3053,7 +3056,7 @@ fn linker_with_args(
         for output_path in raw_dylib::create_raw_dylib_dll_import_libs(
             sess,
             archive_builder_builder,
-            crate_info.used_libraries.iter(),
+            raw_dylib::windows_imports(sess, crate_info),
             tmpdir,
             true,
         ) {
@@ -3069,49 +3072,53 @@ fn linker_with_args(
             cmd.link_dylib_by_name(&link_path, true, as_needed);
         }
     }
-    // As with add_upstream_native_libraries, we need to add the upstream raw-dylib symbols in case
-    // they are used within inlined functions or instantiated generic functions. We do this *after*
-    // handling the raw-dylib symbols in the current crate to make sure that those are chosen first
-    // by the linker.
-    let dependency_linkage = crate_info
-        .dependency_formats
-        .get(&crate_type)
-        .expect("failed to find crate type in dependency format list");
+    // MinGW already included the upstream imports in the same library.
+    if !sess.target.is_like_windows || sess.target.is_like_msvc {
+        // As with add_upstream_native_libraries, we need to add the upstream raw-dylib symbols in case
+        // they are used within inlined functions or instantiated generic functions. We do this *after*
+        // handling the raw-dylib symbols in the current crate to make sure that those are chosen first
+        // by the linker.
+        let dependency_linkage = crate_info
+            .dependency_formats
+            .get(&crate_type)
+            .expect("failed to find crate type in dependency format list");
 
-    // We sort the libraries below
-    #[allow(rustc::potential_query_instability)]
-    let mut native_libraries_from_nonstatics = crate_info
-        .native_libraries
-        .iter()
-        .filter_map(|(&cnum, libraries)| {
-            if sess.target.is_like_windows {
-                (dependency_linkage[cnum] != Linkage::Static).then_some(libraries)
-            } else {
-                Some(libraries)
+        // We sort the libraries below
+        #[allow(rustc::potential_query_instability)]
+        let mut native_libraries_from_nonstatics = crate_info
+            .native_libraries
+            .iter()
+            .filter_map(|(&cnum, libraries)| {
+                if sess.target.is_like_windows {
+                    (dependency_linkage[cnum] != Linkage::Static).then_some(libraries)
+                } else {
+                    Some(libraries)
+                }
+            })
+            .flatten()
+            .collect::<Vec<_>>();
+        native_libraries_from_nonstatics
+            .sort_unstable_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
+
+        if sess.target.is_like_windows {
+            for output_path in raw_dylib::create_raw_dylib_dll_import_libs(
+                sess,
+                archive_builder_builder,
+                native_libraries_from_nonstatics,
+                tmpdir,
+                false,
+            ) {
+                cmd.add_object(&output_path);
             }
-        })
-        .flatten()
-        .collect::<Vec<_>>();
-    native_libraries_from_nonstatics.sort_unstable_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
-
-    if sess.target.is_like_windows {
-        for output_path in raw_dylib::create_raw_dylib_dll_import_libs(
-            sess,
-            archive_builder_builder,
-            native_libraries_from_nonstatics,
-            tmpdir,
-            false,
-        ) {
-            cmd.add_object(&output_path);
-        }
-    } else {
-        for (link_path, as_needed) in raw_dylib::create_raw_dylib_elf_stub_shared_objects(
-            sess,
-            native_libraries_from_nonstatics,
-            &raw_dylib_dir,
-        ) {
-            // Always use verbatim linkage, see comments in create_raw_dylib_elf_stub_shared_objects.
-            cmd.link_dylib_by_name(&link_path, true, as_needed);
+        } else {
+            for (link_path, as_needed) in raw_dylib::create_raw_dylib_elf_stub_shared_objects(
+                sess,
+                native_libraries_from_nonstatics,
+                &raw_dylib_dir,
+            ) {
+                // Always use verbatim linkage, see comments in create_raw_dylib_elf_stub_shared_objects.
+                cmd.link_dylib_by_name(&link_path, true, as_needed);
+            }
         }
     }
 

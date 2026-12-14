@@ -16,7 +16,21 @@ use rustc_target::spec::Arch;
 use crate::back::archive::ImportLibraryItem;
 use crate::back::link::ArchiveBuilderBuilder;
 use crate::diagnostics::ErrorCreatingImportLibrary;
-use crate::{NativeLib, common, diagnostics};
+use crate::{CrateInfo, NativeLib, common, diagnostics};
+
+/// MSVC gets upstream imports from rlibs and a separate import library for
+/// non-static dependencies. MinGW needs a single archive per DLL, including
+/// imports used by inlined functions from dynamic dependencies.
+pub(super) fn windows_imports<'a>(
+    sess: &Session,
+    crate_info: &'a CrateInfo,
+) -> impl Iterator<Item = &'a NativeLib> {
+    let upstream = if sess.target.is_like_msvc { &[][..] } else { &crate_info.used_crates[..] };
+    crate_info
+        .used_libraries
+        .iter()
+        .chain(upstream.iter().flat_map(|cnum| &crate_info.native_libraries[cnum]))
+}
 
 /// Extract all symbols defined in raw-dylib libraries, collated by library name.
 ///
@@ -37,16 +51,16 @@ fn collate_raw_dylibs_windows<'a>(
             let name = format!("{}{}", lib.name, ext);
             let imports = dylib_table.entry(name.clone()).or_default();
             for import in &lib.dll_imports {
-                if let Some(old_import) = imports.insert(import.name, import) {
-                    // FIXME: when we add support for ordinals, figure out if we need to do anything
-                    // if we have two DllImport values with the same name but different ordinals.
-                    if import.calling_convention != old_import.calling_convention {
-                        sess.dcx().emit_err(diagnostics::MultipleExternalFuncDecl {
-                            span: import.span,
-                            function: import.name,
-                            library_name: &name,
-                        });
-                    }
+                // The current crate precedes dependencies in link order.
+                let old_import = imports.entry(import.name).or_insert(import);
+                // FIXME: when we add support for ordinals, figure out if we need to do anything
+                // if we have two DllImport values with the same name but different ordinals.
+                if import.calling_convention != old_import.calling_convention {
+                    sess.dcx().emit_err(diagnostics::MultipleExternalFuncDecl {
+                        span: import.span,
+                        function: import.name,
+                        library_name: &name,
+                    });
                 }
             }
         }
