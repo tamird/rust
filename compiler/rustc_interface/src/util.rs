@@ -543,6 +543,7 @@ impl ArchiveBuilderBuilder for DummyArchiveBuilderBuilder {
     fn create_dll_import_lib(
         &self,
         sess: &Session,
+        _import_id: u128,
         _lib_name: &str,
         _items: Vec<rustc_codegen_ssa::back::archive::ImportLibraryItem>,
         output_path: &Path,

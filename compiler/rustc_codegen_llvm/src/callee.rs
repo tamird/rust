@@ -40,14 +40,13 @@ pub(crate) fn get_fn<'ll, 'tcx>(cx: &CodegenCx<'ll, 'tcx>, instance: Instance<'t
         let llfn = if tcx.sess.target.arch == Arch::X86
             && let Some(dllimport) = crate::common::get_dllimport(tcx, instance_def_id, sym)
         {
-            // When calling functions in generated import libraries,
-            // LLVM/ar_archive_writer needs the fully decorated name
-            // (as would have been in the declaring object file), but dlltool
-            // wants the name as exported (as would be in the def file)
-            // which may be missing decorations.
-            let using_dlltool = common::is_using_dlltool(&tcx.sess.target);
+            // On MinGW, the function name must match the name in the import library,
+            // which may be partially decorated or undecorated according to
+            // `import_name_type`. This applies to both implib and dlltool.
+            // On MSVC, request the fully decorated name used in the object file.
+            let mingw = common::uses_mingw_import_names(&tcx.sess.target);
             let llfn = cx.declare_fn(
-                &common::i686_decorated_name(dllimport, using_dlltool, true, !using_dlltool),
+                &common::i686_decorated_name(dllimport, mingw, true, !mingw),
                 fn_abi,
                 Some(instance),
             );
