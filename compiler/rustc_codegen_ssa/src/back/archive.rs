@@ -22,6 +22,7 @@ use tracing::trace;
 use super::metadata::{create_compressed_metadata_file, search_for_section};
 use super::rmeta_link::{self, RmetaLinkCache};
 use super::symbol_edit::{apply_edits, collect_internal_names};
+use crate::common;
 // Public for ArchiveBuilderBuilder::extract_bundled_libs
 pub use crate::diagnostics::ExtractBundledLibsError;
 use crate::diagnostics::{ArchiveBuildFailure, ErrorCreatingImportLibrary, UnknownArchiveKind};
@@ -77,6 +78,7 @@ pub trait ArchiveBuilderBuilder {
     fn create_dll_import_lib(
         &self,
         sess: &Session,
+        import_id: u128,
         lib_name: &str,
         items: Vec<ImportLibraryItem>,
         output_path: &Path,
@@ -93,18 +95,22 @@ pub trait ArchiveBuilderBuilder {
                 .join(", "),
         );
 
-        // All import names are Rust identifiers and therefore cannot contain \0 characters.
-        // FIXME: when support for #[link_name] is implemented, ensure that the import names
-        // still don't contain any \0 characters. Also need to check that the names don't
-        // contain substrings like " @" or "NONAME" that are keywords or otherwise reserved
-        // in definition files.
-
         let mut file = match fs::File::create_new(&output_path) {
             Ok(file) => file,
             Err(error) => sess
                 .dcx()
                 .emit_fatal(ErrorCreatingImportLibrary { lib_name, error: error.to_string() }),
         };
+
+        if common::uses_mingw_import_names(&sess.target) {
+            if let Err(error) =
+                write_mingw_import_library(sess, import_id, lib_name, items, &mut file)
+            {
+                sess.dcx()
+                    .emit_fatal(ErrorCreatingImportLibrary { lib_name, error: error.to_string() });
+            }
+            return;
+        }
 
         let exports =
             items.into_iter().map(|item| item.into_coff_short_export(sess)).collect::<Vec<_>>();
@@ -170,6 +176,50 @@ pub trait ArchiveBuilderBuilder {
         }
         Ok(())
     }
+}
+
+// GNU ld can leave holes in the import address table when it combines short
+// imports for the same DLL from different archives. Use ordinary COFF objects
+// with a separate import descriptor for each library, as GNU dlltool does.
+fn write_mingw_import_library(
+    sess: &Session,
+    import_id: u128,
+    lib_name: &str,
+    items: Vec<ImportLibraryItem>,
+    file: &mut File,
+) -> io::Result<()> {
+    use implib::def::{ModuleDef, ParseOptions, ShortExport};
+    use implib::{Flavor, ImportLibrary, MachineType};
+
+    let machine = match sess.target.arch {
+        Arch::X86_64 => MachineType::AMD64,
+        Arch::X86 => MachineType::I386,
+        Arch::AArch64 => MachineType::ARM64,
+        Arch::Arm => MachineType::ARMNT,
+        ref arch => panic!("unsupported arch {arch}"),
+    };
+    let exports = items
+        .into_iter()
+        .map(|item| ShortExport {
+            name: item.name,
+            ext_name: None,
+            symbol_name: String::new(),
+            alias_target: String::new(),
+            ordinal: item.ordinal.unwrap_or(0),
+            no_name: item.ordinal.is_some(),
+            data: item.is_data,
+            private: false,
+            constant: false,
+        })
+        .collect();
+    let def = ModuleDef {
+        import_name: lib_name.to_owned(),
+        exports,
+        // i686_decorated_name already applied the requested import_name_type.
+        parse_options: ParseOptions::new().add_underscores(false),
+        ..ModuleDef::default()
+    };
+    ImportLibrary::from_def(def, machine, Flavor::Gnu).with_gnu_import_id(import_id).write_to(file)
 }
 
 pub enum AddArchiveKind<'a> {
