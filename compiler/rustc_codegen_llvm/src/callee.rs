@@ -42,7 +42,7 @@ pub(crate) fn get_fn<'ll, 'tcx>(cx: &CodegenCx<'ll, 'tcx>, instance: Instance<'t
         {
             // On MinGW, the function name must match the name in the import library,
             // which may be partially decorated or undecorated according to
-            // `import_name_type`. This applies to both implib and dlltool.
+            // `import_name_type`.
             // On MSVC, request the fully decorated name used in the object file.
             let mingw = common::uses_mingw_import_names(&tcx.sess.target);
             let llfn = cx.declare_fn(

@@ -98,14 +98,6 @@ It takes one of the following values:
 For example, for gcc flavor linkers, this issues the `-nodefaultlibs` flag to
 the linker.
 
-## dlltool
-
-On `windows-gnu` targets, this flag specifies the path to the
-[`dlltool` executable](https://sourceware.org/binutils/docs/binutils/dlltool.html)
-that `rustc` invokes to generate import libraries for the
-[`raw-dylib` link kind](../../reference/items/external-blocks.md#the-link-attribute).
-If this flag is omitted, `rustc` generates the import libraries itself.
-
 ## dwarf-version
 
 This option controls the version of DWARF that the compiler emits, on platforms
@@ -276,7 +268,7 @@ You can pass a comma-separated list of self-contained components, individually e
 
 Currently, only the `linker` granular option is stabilized, and only on the `x86_64-unknown-linux-gnu` and
 `loongarch64-unknown-linux-gnu` targets:
-- `linker`: toggle the usage of self-contained linker binaries (linker, dlltool, and their necessary libraries)
+- `linker`: toggle the usage of self-contained linker binaries (linker and its necessary libraries)
 
 Note that only the `-linker` opt-out is stable on the `x86_64-unknown-linux-gnu` and `loongarch64-unknown-linux-gnu`
 targets: `+linker` is already the default on these targets.

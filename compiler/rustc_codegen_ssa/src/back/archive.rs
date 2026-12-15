@@ -25,10 +25,7 @@ use super::symbol_edit::{apply_edits, collect_internal_names};
 use crate::common;
 // Public for ArchiveBuilderBuilder::extract_bundled_libs
 pub use crate::diagnostics::ExtractBundledLibsError;
-use crate::diagnostics::{
-    ArchiveBuildFailure, DlltoolFailImportLibrary, ErrorCallingDllTool, ErrorCreatingImportLibrary,
-    ErrorWritingDEFFile, UnknownArchiveKind,
-};
+use crate::diagnostics::{ArchiveBuildFailure, ErrorCreatingImportLibrary, UnknownArchiveKind};
 
 /// An item to be included in an import library.
 /// This is a slimmed down version of `COFFShortExport` from `ar-archive-writer`.
@@ -87,9 +84,7 @@ pub trait ArchiveBuilderBuilder {
         output_path: &Path,
     ) {
         if common::uses_mingw_import_names(&sess.target) {
-            if let Some(dlltool) = &sess.opts.cg.dlltool {
-                create_mingw_dll_import_lib(sess, dlltool, lib_name, items, output_path);
-            } else if let Err(error) =
+            if let Err(error) =
                 write_mingw_import_library(sess, import_id, lib_name, items, output_path)
             {
                 sess.dcx()
@@ -227,95 +222,6 @@ fn write_mingw_import_library(
     ImportLibrary::from_def(def, machine, Flavor::Gnu)
         .with_gnu_import_id(import_id)
         .write_to(&mut file)
-}
-
-fn create_mingw_dll_import_lib(
-    sess: &Session,
-    dlltool: &Path,
-    lib_name: &str,
-    items: Vec<ImportLibraryItem>,
-    output_path: &Path,
-) {
-    let def_file_path = output_path.with_extension("def");
-
-    // The attribute parser rejects NULs in #[link_name].
-    // FIXME: Check that dlltool cannot interpret part of an import name as
-    // .def file syntax, such as an ordinal (" @") or the NONAME keyword.
-    let def_file_content = format!(
-        "EXPORTS\n{}",
-        items
-            .into_iter()
-            .map(|ImportLibraryItem { name, ordinal, .. }| {
-                match ordinal {
-                    Some(n) => format!("{name} @{n} NONAME"),
-                    None => name,
-                }
-            })
-            .collect::<Vec<String>>()
-            .join("\n")
-    );
-
-    match std::fs::write(&def_file_path, def_file_content) {
-        Ok(_) => {}
-        Err(e) => {
-            sess.dcx().emit_fatal(ErrorWritingDEFFile { error: e });
-        }
-    };
-
-    // temp_prefix doesn't handle paths with spaces so
-    // use a relative path and set the current working directory
-    let cwd = output_path.parent().unwrap_or(output_path);
-    let temp_prefix = lib_name;
-    // dlltool target architecture args from:
-    // https://github.com/llvm/llvm-project-release-prs/blob/llvmorg-15.0.6/llvm/lib/ToolDrivers/llvm-dlltool/DlltoolDriver.cpp#L69
-    let (dlltool_target_arch, dlltool_target_bitness) = match &sess.target.arch {
-        Arch::X86_64 => ("i386:x86-64", "--64"),
-        Arch::X86 => ("i386", "--32"),
-        Arch::AArch64 => ("arm64", "--64"),
-        Arch::Arm => ("arm", "--32"),
-        arch => panic!("unsupported arch {arch}"),
-    };
-    let mut dlltool_cmd = std::process::Command::new(dlltool);
-    dlltool_cmd
-        .arg("-d")
-        .arg(def_file_path)
-        .arg("-D")
-        .arg(lib_name)
-        .arg("-l")
-        .arg(&output_path)
-        .arg("-m")
-        .arg(dlltool_target_arch)
-        .arg("-f")
-        .arg(dlltool_target_bitness)
-        // rustc already decorated the names according to `import_name_type`.
-        // An extra underscore from dlltool would change them.
-        .arg("--no-leading-underscore")
-        .arg("--temp-prefix")
-        .arg(temp_prefix)
-        .current_dir(cwd);
-
-    match dlltool_cmd.output() {
-        Err(e) => {
-            sess.dcx().emit_fatal(ErrorCallingDllTool {
-                dlltool_path: dlltool.to_string_lossy(),
-                error: e,
-            });
-        }
-        // dlltool returns '0' on failure, so check for error output instead.
-        Ok(output) if !output.stderr.is_empty() => {
-            sess.dcx().emit_fatal(DlltoolFailImportLibrary {
-                dlltool_path: dlltool.to_string_lossy(),
-                dlltool_args: dlltool_cmd
-                    .get_args()
-                    .map(|arg| arg.to_string_lossy())
-                    .collect::<Vec<_>>()
-                    .join(" "),
-                stdout: String::from_utf8_lossy(&output.stdout),
-                stderr: String::from_utf8_lossy(&output.stderr),
-            })
-        }
-        _ => {}
-    }
 }
 
 pub enum AddArchiveKind<'a> {
