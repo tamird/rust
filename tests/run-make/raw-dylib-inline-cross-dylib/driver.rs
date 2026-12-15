@@ -6,7 +6,14 @@ extern "C" {
     fn extern_fn_2();
 }
 
+// The linker needs imports from extern_1.dll both here and via raw_dylib_test.
+#[link(name = "extern_1", kind = "raw-dylib")]
+extern "C" {
+    fn direct() -> i32;
+}
+
 fn main() {
+    assert_eq!(unsafe { direct() }, 42);
     // NOTE: The inlined call to `extern_fn_2` links against the function in extern_2.dll instead
     // of extern_1.dll since raw-dylib symbols from the current crate are passed to the linker
     // first, so any ambiguous names will prefer the current crate's definition.
