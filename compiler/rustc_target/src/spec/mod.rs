@@ -1085,7 +1085,7 @@ crate::target_spec_enum! {
         /// only supported for ELF effectively.
         ///
         /// * Windows - not supported
-        /// * macOS - don't run `dsymutil`
+        /// * macOS - no `*.dSYM` bundle
         /// * ELF - `.debug_*` sections
         #[default]
         Off = "off",
@@ -1094,7 +1094,7 @@ crate::target_spec_enum! {
         /// from the final artifact. This is supported on all platforms.
         ///
         /// * Windows - `*.pdb`
-        /// * macOS - `*.dSYM` (run `dsymutil`)
+        /// * macOS - `*.dSYM`
         /// * ELF - `*.dwp` (run `thorin`)
         Packed = "packed",
 
@@ -2413,7 +2413,7 @@ pub struct TargetOptions {
     /// XCOFF as binary format. Defaults to false.
     pub is_like_aix: bool = false,
     /// Whether the target toolchain is like macOS's. Only useful for compiling against iOS/macOS,
-    /// in particular running dsymutil and some other stuff like `-dead_strip`. Defaults to false.
+    /// in particular generating dSYM bundles and using `-dead_strip`. Defaults to false.
     /// Also indicates whether to use Apple-specific ABI changes, such as extending function
     /// parameters to 32-bits.
     pub is_like_darwin: bool = false,

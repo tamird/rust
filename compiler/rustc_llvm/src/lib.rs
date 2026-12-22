@@ -7,6 +7,9 @@ use std::{ptr, slice};
 
 use libc::size_t;
 
+mod dsymutil;
+pub use dsymutil::LINK_DSYM_BUNDLE;
+
 unsafe extern "C" {
     /// Opaque type that allows C++ code to write bytes to a Rust-side buffer,
     /// in conjunction with `RawRustStringOstream`. Use this as `&RustString`
@@ -71,6 +74,11 @@ pub unsafe extern "C" fn LLVMRustStringWriteImpl(
 /// Initialize targets enabled by the build script via `cfg(llvm_component = "...")`.
 /// N.B., this function can't be moved to `rustc_codegen_llvm` because of the `cfg`s.
 pub fn initialize_available_targets() {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(initialize_targets);
+}
+
+fn initialize_targets() {
     macro_rules! init_target(
         ($cfg:meta, $($method:ident),*) => { {
             #[cfg($cfg)]

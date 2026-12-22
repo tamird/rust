@@ -28,6 +28,7 @@ const OPTIONAL_COMPONENTS: &[&str] = &[
     "riscv",
     "xtensa",
     "bpf",
+    "dsymutil",
 ];
 
 const REQUIRED_COMPONENTS: &[&str] =
@@ -224,9 +225,29 @@ fn main() {
     let host = env::var("HOST").expect("HOST was not set");
     let is_crossed = target != host;
 
+    let (llvm_kind, llvm_link_arg) = detect_llvm_link();
     let components = output(Command::new(&llvm_config).arg("--components"));
     let mut components = components.split_whitespace().collect::<Vec<_>>();
     components.retain(|c| OPTIONAL_COMPONENTS.contains(c) || REQUIRED_COMPONENTS.contains(c));
+    components.retain(|c| {
+        if *c != "dsymutil" {
+            return true;
+        }
+        // LLVM added the component before exposing linkDsymBundle in its public header.
+        let include = output(Command::new(&llvm_config).arg("--includedir"));
+        let include = include.trim_end().replace(&host, &target);
+        let header = Path::new(&include).join("llvm/ToolDrivers/dsymutil/Dsymutil.h");
+        if !header.is_file() {
+            return false;
+        }
+        // A custom libLLVM can omit components installed as static archives.
+        if llvm_kind == "static" {
+            return true;
+        }
+        let mut cmd = Command::new(&llvm_config);
+        cmd.args([llvm_link_arg, "--shared-mode", "dsymutil"]);
+        output(&mut cmd).trim() == "shared"
+    });
 
     for component in REQUIRED_COMPONENTS {
         if !components.contains(component) {
@@ -312,6 +333,9 @@ fn main() {
     }
 
     rerun_if_changed_anything_in_dir(Path::new("llvm-wrapper"));
+    if components.contains(&"dsymutil") {
+        cfg.file("llvm-wrapper/Dsymutil.cpp");
+    }
     cfg.file("llvm-wrapper/PassWrapper.cpp")
         .file("llvm-wrapper/RustWrapper.cpp")
         .file("llvm-wrapper/CoverageMappingWrapper.cpp")
@@ -320,8 +344,6 @@ fn main() {
         .cpp(true)
         .cpp_link_stdlib(None) // we handle this below
         .compile("llvm-wrapper");
-
-    let (llvm_kind, llvm_link_arg) = detect_llvm_link();
 
     // Link in all LLVM libraries, if we're using the "wrong" llvm-config then
     // we don't pick up system libs because unfortunately they're for the host
@@ -374,7 +396,24 @@ fn main() {
     }
     cmd.args(&components);
 
-    for lib in &quoted_split(cmd) {
+    // Cross builds skip --system-libs, so supply LLVMDsymutil's framework here.
+    if is_crossed
+        && target.contains("apple")
+        && llvm_kind == "static"
+        && components.contains(&"dsymutil")
+    {
+        println!("cargo:rustc-link-lib=framework=CoreFoundation");
+    }
+
+    let libs = quoted_split(cmd);
+    let mut libs = (&libs).into_iter();
+    while let Some(lib) = libs.next() {
+        if lib == "-framework" {
+            let framework = libs.next().expect("missing framework name from llvm-config");
+            println!("cargo:rustc-link-lib=framework={framework}");
+            continue;
+        }
+
         let mut is_static = false;
         let name = if let Some(stripped) = lib.strip_prefix("-l") {
             stripped

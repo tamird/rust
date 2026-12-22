@@ -21,9 +21,8 @@
 //! - The linux test coverage of cross-interactions between `-C split-debuginfo` and other flags are
 //!   significantly higher than the lack of such coverage for Windows and Darwin.
 //! - windows-gnu is not tested at all, see the `FIXME(#135531)`s below.
-//! - This test for the most part merely checks for existence/absence of certain artifacts, it does
-//!   not sanity check if the debuginfo artifacts are actually usable or contains the expected
-//!   amount/quality of debuginfo, especially on windows-msvc and darwin.
+//! - Most cases check only which artifacts exist. On Darwin the packed debuginfo test also
+//!   checks the source location of main in the dSYM bundle.
 //! - FIXME(#111540): this test has insufficient coverage in relation to trim-paths RFC, see also
 //!   the comment <https://github.com/rust-lang/rust/issues/111540#issuecomment-1994010274>. The
 //!   basic `llvm-dwarfdump` textual output inspection here is very fragile. The original `Makefile`
@@ -103,7 +102,7 @@ enum SplitDebuginfo {
     /// artifact in sections of the executable.
     ///
     /// - Not supported on Windows MSVC.
-    /// - On macOS this options prevents the final execution of `dsymutil` to generate debuginfo.
+    /// - On macOS this prevents rustc from generating a `.dSYM` bundle.
     Off,
     /// `-C split-debuginfo=unpacked`. Debug information will be found in separate files for each
     /// compilation unit (object file).

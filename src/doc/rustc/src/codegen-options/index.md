@@ -676,8 +676,8 @@ platforms. Possible values are:
 * `off` - This is the default for platforms with ELF binaries and windows-gnu
   (not Windows MSVC and not macOS). This typically means that DWARF debug
   information can be found in the final artifact in sections of the executable.
-  This option is not supported on Windows MSVC. On macOS this options prevents
-  the final execution of `dsymutil` to generate debuginfo.
+  This option is not supported on Windows MSVC. On macOS this prevents rustc
+  from generating a `.dSYM` bundle.
 
 * `packed` - This is the default for Windows MSVC and macOS. The term
   "packed" here means that all the debug information is packed into a separate

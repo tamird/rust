@@ -546,6 +546,15 @@ pub(crate) struct ProcessingDymutilFailed {
     pub output: String,
 }
 
+#[cfg(feature = "llvm")]
+#[derive(Diagnostic)]
+#[diag("failed to link debug information for `{$path}`")]
+#[note("{$output}")]
+pub(crate) struct DsymLinkFailed<'a> {
+    pub path: &'a Path,
+    pub output: String,
+}
+
 #[derive(Diagnostic)]
 #[diag("unable to run `dsymutil`: {$error}")]
 pub(crate) struct UnableToRunDsymutil {
