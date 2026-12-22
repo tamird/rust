@@ -1,0 +1,74 @@
+name: Qualify Darwin dSYM linking
+on:
+  push:
+    branches:
+      - qualify/dsym-bundle
+permissions:
+  contents: read
+jobs:
+  darwin:
+    runs-on: macos-15
+    timeout-minutes: 280
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Configure static LLVM from the library PR
+        run: |
+          uname -m
+          df -h .
+          git submodule update --init --depth 1 src/llvm-project
+          cat > bootstrap.toml <<'TOML'
+          change-id = "ignore"
+          [llvm]
+          download-ci-llvm = false
+          targets = "AArch64"
+          experimental-targets = ""
+          link-shared = false
+          ninja = true
+          [rust]
+          download-rustc = false
+          debuginfo-level = 0
+          incremental = false
+          lld = false
+          [target.aarch64-apple-darwin]
+          llvm-has-rust-patches = false
+          TOML
+      - name: Build stage 1 rustc and std
+        run: python3 x.py build --stage 1 library/std
+      - name: Link packed debuginfo with a failing external dsymutil
+        run: |
+          set -eu
+          host=aarch64-apple-darwin
+          rustc="$PWD/build/$host/stage1/bin/rustc"
+          llvm="$PWD/build/$host/llvm/bin"
+          "$llvm/llvm-config" --link-static --system-libs dsymutil
+          "$rustc" -vV
+          mkdir audit
+          cd audit
+          export PATH="$PWD:$PATH"
+          printf '#!/bin/sh\ntouch "$PWD/called"\nexit 77\n' > dsymutil
+          chmod +x dsymutil
+          dsymutil || test "$?" -eq 77
+          test -f called
+          rm called
+          cp ../tests/run-make/split-debuginfo/foo.rs .
+          "$rustc" -g -Csplit-debuginfo=packed foo.rs
+          test ! -e called
+          ./foo
+          dwarf=foo.dSYM/Contents/Resources/DWARF/foo
+          "$llvm/llvm-dwarfdump" --name=main "$dwarf" > info
+          head -50 info
+          grep DW_TAG_subprogram info
+          grep foo.rs info
+          grep DW_AT_decl_line info
+          test "$(dwarfdump --uuid foo | cut -d' ' -f2)" = "$(dwarfdump --uuid "$dwarf" | cut -d' ' -f2)"
+          touch blocked.dSYM
+          "$rustc" -g -Csplit-debuginfo=packed foo.rs -o blocked 2>warning
+          cat warning
+          grep 'failed to link debug information' warning
+          grep 'blocked.dSYM' warning
+          test ! -e called
+          ./blocked
+      - name: Run the split debuginfo regression suite
+        run: python3 x.py test --stage 1 tests/run-make/split-debuginfo
