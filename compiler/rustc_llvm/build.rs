@@ -28,6 +28,7 @@ const OPTIONAL_COMPONENTS: &[&str] = &[
     "riscv",
     "xtensa",
     "bpf",
+    "dsymutil",
 ];
 
 const REQUIRED_COMPONENTS: &[&str] =
@@ -312,6 +313,9 @@ fn main() {
     }
 
     rerun_if_changed_anything_in_dir(Path::new("llvm-wrapper"));
+    if components.contains(&"dsymutil") {
+        cfg.file("llvm-wrapper/Dsymutil.cpp");
+    }
     cfg.file("llvm-wrapper/PassWrapper.cpp")
         .file("llvm-wrapper/RustWrapper.cpp")
         .file("llvm-wrapper/CoverageMappingWrapper.cpp")
@@ -374,7 +378,24 @@ fn main() {
     }
     cmd.args(&components);
 
-    for lib in &quoted_split(cmd) {
+    // Cross builds skip --system-libs, so supply LLVMDsymutil's framework here.
+    if is_crossed
+        && target.contains("apple")
+        && llvm_kind == "static"
+        && components.contains(&"dsymutil")
+    {
+        println!("cargo:rustc-link-lib=framework=CoreFoundation");
+    }
+
+    let libs = quoted_split(cmd);
+    let mut libs = (&libs).into_iter();
+    while let Some(lib) = libs.next() {
+        if lib == "-framework" {
+            let framework = libs.next().expect("missing framework name from llvm-config");
+            println!("cargo:rustc-link-lib=framework={framework}");
+            continue;
+        }
+
         let mut is_static = false;
         let name = if let Some(stripped) = lib.strip_prefix("-l") {
             stripped

@@ -62,6 +62,6 @@ rustc_abi = { path = "../rustc_abi" }
 [features]
 # tidy-alphabetical-start
 check_only = ['rustc_codegen_llvm?/check_only']
-llvm = ['dep:rustc_codegen_llvm']
+llvm = ['dep:rustc_codegen_llvm', 'rustc_codegen_ssa/llvm']
 llvm_offload = ['rustc_codegen_llvm/llvm_offload']
 # tidy-alphabetical-end

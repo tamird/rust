@@ -1566,24 +1566,9 @@ fn link_natively(
         // doesn't actually have any debug information, then we skip this step.
         SplitDebuginfo::Packed if sess.opts.debuginfo == DebugInfo::None => {}
 
-        // On macOS the external `dsymutil` tool is used to create the packed
-        // debug information. Note that this will read debug information from
-        // the objects on the filesystem which we'll clean up later.
+        // The Mach-O debug map references object files that we'll clean up later.
         SplitDebuginfo::Packed if sess.target.is_like_darwin => {
-            let prog = Command::new("dsymutil").arg(out_filename).output();
-            match prog {
-                Ok(prog) => {
-                    if !prog.status.success() {
-                        let mut output = prog.stderr.clone();
-                        output.extend_from_slice(&prog.stdout);
-                        sess.dcx().emit_warn(diagnostics::ProcessingDymutilFailed {
-                            status: prog.status,
-                            output: escape_string(&output),
-                        });
-                    }
-                }
-                Err(error) => sess.dcx().emit_fatal(diagnostics::UnableToRunDsymutil { error }),
-            }
+            link_dsym(sess, out_filename);
         }
 
         // On MSVC packed debug information is produced by the linker itself so
@@ -1688,6 +1673,36 @@ fn strip_with_external_utility(sess: &Session, util: &str, out_filename: &Path, 
             }
         }
         Err(error) => sess.dcx().emit_fatal(diagnostics::UnableToRun { util, error }),
+    }
+}
+
+fn link_dsym(sess: &Session, out_filename: &Path) {
+    #[cfg(feature = "llvm")]
+    if let Some(link) = rustc_llvm::LINK_DSYM_BUNDLE {
+        let executable = rustc_fs_util::path_to_c_string(out_filename);
+        if let Err(output) = link(&executable) {
+            sess.dcx().emit_warn(diagnostics::DsymLinkFailed {
+                path: out_filename,
+                output: escape_string(&output),
+            });
+        }
+        return;
+    }
+
+    // Older LLVM versions and compilers built without LLVM need an external tool.
+    let prog = Command::new("dsymutil").arg(out_filename).output();
+    match prog {
+        Ok(prog) => {
+            if !prog.status.success() {
+                let mut output = prog.stderr.clone();
+                output.extend_from_slice(&prog.stdout);
+                sess.dcx().emit_warn(diagnostics::ProcessingDymutilFailed {
+                    status: prog.status,
+                    output: escape_string(&output),
+                });
+            }
+        }
+        Err(error) => sess.dcx().emit_fatal(diagnostics::UnableToRunDsymutil { error }),
     }
 }
 
