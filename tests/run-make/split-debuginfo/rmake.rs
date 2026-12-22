@@ -361,10 +361,21 @@ mod darwin_tests {
                         .split_debuginfo(split_kind.cli_value())
                         .debuginfo(level.cli_value())
                         .run();
-                    let directories = shallow_find_directories(cwd(), |path| {
-                        path.file_name().unwrap() == "foo.dSYM"
-                    });
-                    assert_eq!(directories.len(), 1, "failed to find `foo.dSYM`");
+                    // A missing object can leave a valid bundle with no debug info for our crate.
+                    let dump = llvm_dwarfdump()
+                        .input("foo.dSYM/Contents/Resources/DWARF/foo")
+                        .arg("--name=main")
+                        .run()
+                        .stdout_utf8();
+                    // Other entries, including parameters in std, can also be named main.
+                    assert!(
+                        dump.split("\n\n").any(|entry| {
+                            entry.contains("DW_TAG_subprogram")
+                                && entry.contains("foo.rs")
+                                && entry.contains("DW_AT_decl_line")
+                        }),
+                        "missing the declaration of main in foo.rs:\n{dump}"
+                    );
                 }
                 (SplitDebuginfo::Unspecified, DebuginfoLevel::Full) => {
                     rustc().input("foo.rs").debuginfo(level.cli_value()).run();
