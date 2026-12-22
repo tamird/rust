@@ -7,8 +7,8 @@ permissions:
   contents: read
 jobs:
   darwin:
-    runs-on: macos-15
-    timeout-minutes: 280
+    runs-on: macos-15-intel
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -24,7 +24,7 @@ jobs:
           submodules = false
           [llvm]
           download-ci-llvm = false
-          targets = "AArch64"
+          targets = "X86"
           experimental-targets = ""
           link-shared = false
           ninja = true
@@ -33,7 +33,7 @@ jobs:
           debuginfo-level = 0
           incremental = false
           lld = false
-          [target.aarch64-apple-darwin]
+          [target.x86_64-apple-darwin]
           llvm-has-rust-patches = false
           TOML
       - name: Build stage 1 rustc and std
@@ -41,7 +41,7 @@ jobs:
       - name: Link packed debuginfo with a failing external dsymutil
         run: |
           set -eu
-          host=aarch64-apple-darwin
+          host=x86_64-apple-darwin
           rustc="$PWD/build/$host/stage1/bin/rustc"
           llvm="$PWD/build/$host/llvm/bin"
           "$llvm/llvm-config" --link-static --system-libs dsymutil
