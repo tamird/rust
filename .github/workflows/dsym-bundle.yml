@@ -64,12 +64,14 @@ jobs:
           grep DW_TAG_subprogram info
           grep foo.rs info
           grep DW_AT_decl_line info
-          test "$(dwarfdump --uuid foo | cut -d' ' -f2)" = "$(dwarfdump --uuid "$dwarf" | cut -d' ' -f2)"
+          uuid=$(dwarfdump --uuid foo | cut -d' ' -f2)
+          test -n "$uuid"
+          test "$uuid" = "$(dwarfdump --uuid "$dwarf" | cut -d' ' -f2)"
           touch blocked.dSYM
           "$rustc" -g -Csplit-debuginfo=packed foo.rs -o blocked 2>warning
           cat warning
           grep 'failed to link debug information' warning
-          grep 'blocked.dSYM' warning
+          grep 'cannot create bundle' warning
           test ! -e called
           ./blocked
       - name: Run the split debuginfo regression suite
