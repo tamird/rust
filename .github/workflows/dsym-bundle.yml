@@ -17,9 +17,11 @@ jobs:
         run: |
           uname -m
           df -h .
-          git submodule update --init --depth 1 src/llvm-project
+          git submodule update --init --depth 1 src/llvm-project library/backtrace src/tools/cargo
           cat > bootstrap.toml <<'TOML'
           change-id = "ignore"
+          [build]
+          submodules = false
           [llvm]
           download-ci-llvm = false
           targets = "AArch64"
