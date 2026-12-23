@@ -62,6 +62,7 @@ fn collate_raw_dylibs_windows<'a>(
 
 pub(super) fn create_raw_dylib_dll_import_libs<'a>(
     sess: &Session,
+    crate_suffix: &str,
     archive_builder_builder: &dyn ArchiveBuilderBuilder,
     used_libraries: impl IntoIterator<Item = &'a NativeLib>,
     tmpdir: &Path,
@@ -73,18 +74,17 @@ pub(super) fn create_raw_dylib_dll_import_libs<'a>(
             let name_suffix = if is_direct_dependency { "_imports" } else { "_imports_indirect" };
             let output_path = tmpdir.join(format!("{raw_dylib_name}{name_suffix}.lib"));
 
-            let using_dlltool = common::is_using_dlltool(&sess.target);
+            let mingw = common::uses_mingw_import_names(&sess.target);
 
             let items: Vec<ImportLibraryItem> = raw_dylib_imports
                 .iter()
                 .map(|import: &DllImport| {
                     if sess.target.arch == Arch::X86 {
                         ImportLibraryItem {
-                            name: common::i686_decorated_name(import, using_dlltool, false, false),
+                            name: common::i686_decorated_name(import, mingw, false, false),
                             ordinal: import.ordinal(),
-                            symbol_name: import.is_missing_decorations().then(|| {
-                                common::i686_decorated_name(import, using_dlltool, false, true)
-                            }),
+                            symbol_name: (!mingw && import.is_missing_decorations())
+                                .then(|| common::i686_decorated_name(import, mingw, false, true)),
                             is_data: import.symbol_type != DllImportSymbolType::Function,
                         }
                     } else {
@@ -98,8 +98,16 @@ pub(super) fn create_raw_dylib_dll_import_libs<'a>(
                 })
                 .collect();
 
+            // The same DLL can contribute separate import libraries through several
+            // rlibs and through direct and indirect imports in the final link. GNU ld
+            // must resolve each import against its own archive's descriptor.
+            use std::hash::Hash;
+            let mut hasher = StableHasher::new();
+            (crate_suffix, is_direct_dependency, &raw_dylib_name).hash(&mut hasher);
+            let import_id: Hash128 = hasher.finish();
             archive_builder_builder.create_dll_import_lib(
                 sess,
+                import_id.as_u128(),
                 &raw_dylib_name,
                 items,
                 &output_path,

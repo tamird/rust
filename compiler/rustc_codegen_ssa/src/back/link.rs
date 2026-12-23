@@ -685,6 +685,7 @@ fn link_rlib<'a>(
     if sess.target.is_like_windows {
         for output_path in raw_dylib::create_raw_dylib_dll_import_libs(
             sess,
+            &crate_info.symbol_rename_suffix,
             archive_builder_builder,
             crate_info.used_libraries.iter(),
             tmpdir.as_ref(),
@@ -3052,6 +3053,7 @@ fn linker_with_args(
     if sess.target.is_like_windows {
         for output_path in raw_dylib::create_raw_dylib_dll_import_libs(
             sess,
+            &crate_info.symbol_rename_suffix,
             archive_builder_builder,
             crate_info.used_libraries.iter(),
             tmpdir,
@@ -3097,6 +3099,7 @@ fn linker_with_args(
     if sess.target.is_like_windows {
         for output_path in raw_dylib::create_raw_dylib_dll_import_libs(
             sess,
+            &crate_info.symbol_rename_suffix,
             archive_builder_builder,
             native_libraries_from_nonstatics,
             tmpdir,
