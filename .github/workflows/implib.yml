@@ -1,0 +1,164 @@
+name: MinGW implib stage
+on:
+  push:
+    branches:
+      - qualify/implib-unified-x86_64
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-2025
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 600
+          persist-credentials: false
+      - name: Install the dist-x86_64-mingw compiler
+        env:
+          CI_JOB_NAME: dist-x86_64-mingw
+        shell: bash
+        run: bash src/ci/scripts/install-mingw.sh
+      - name: Configure stock CI LLVM
+        shell: bash
+        run: |
+          git remote add upstream https://github.com/rust-lang/rust.git
+          git fetch --no-tags --depth=600 upstream 3e014ee7cfe452be04a6b454cfb965ea3507e217
+          cat > bootstrap.toml <<'TOML'
+          change-id = "ignore"
+          [build]
+          build = "x86_64-pc-windows-gnu"
+          [llvm]
+          download-ci-llvm = true
+          [rust]
+          codegen-backends = ["llvm"]
+          download-rustc = false
+          debuginfo-level = 0
+          incremental = false
+          TOML
+      - run: python x.py build --stage 1 library/std
+      - name: Exercise MinGW import boundaries
+        shell: bash
+        run: |
+          set -eu
+          stage="$PWD/build/x86_64-pc-windows-gnu/stage1"
+          export PATH="$stage/bin:$PWD/mingw64/bin:$PATH"
+          t=x86_64-pc-windows-gnu
+          cc=x86_64-w64-mingw32-gcc
+          if [[ ! -x $(command -v "$cc") ]]; then cc=gcc; fi
+          rust() {
+            "$stage/bin/rustc.exe" --target "$t" -Clinker="$cc" -L. "$@"
+          }
+          mkdir audit
+          cd audit
+          $cc -dumpmachine
+          ld --version
+          rust -vV
+          echo 'int first(void){return 17;} int second(void){return 23;} int _literal(void){return 29;} int value=31;' > fixture.c
+          $cc -shared fixture.c -o fixture.dll
+          printf 'LIBRARY fixture.dll\nEXPORTS\nsecond\n' > vendor.def
+          dlltool -d vendor.def -D fixture.dll -l libvendor.a
+          llvm-dlltool -m i386:x86-64 -d vendor.def -l libshort.a
+          cat >one.rs <<'RS'
+          #[link(name="fixture",kind="raw-dylib")]
+          unsafe extern "C" { fn first()->i32; fn _literal()->i32; static value:i32; }
+          #[inline(always)]
+          pub fn call()->i32 {unsafe{first()+_literal()+value}}
+          RS
+          cat >two.rs <<'RS'
+          #[link(name="fixture",kind="raw-dylib")]
+          unsafe extern "C" { fn second()->i32; }
+          pub fn call()->i32 {unsafe{second()}}
+          RS
+          cat >both.rs <<'RS'
+          extern crate one;
+          extern crate two;
+          fn main() {assert_eq!(one::call(),77);assert_eq!(two::call(),23);}
+          RS
+          cat >mixed.rs <<'RS'
+          extern crate one;
+          unsafe extern "C" {fn second()->i32;}
+          fn main(){assert_eq!(one::call(),77);unsafe{assert_eq!(second(),23);}}
+          RS
+          cat >produce.rs <<'RS'
+          #[link(name="fixture",kind="raw-dylib")]
+          unsafe extern "C" { fn first()->i32; fn second()->i32; }
+          #[no_mangle]
+          pub extern "C" fn answer()->i32 {unsafe{first()+second()}}
+          RS
+          echo 'extern int answer(void); int main(void) {return answer()!=40;}' >caller.c
+          cat >prng.rs <<'RS'
+          #![feature(random)]
+          fn main(){let x:u64=std::random::random(..);std::hint::black_box(x);}
+          RS
+          cat >pid.rs <<'RS'
+          #[cfg_attr(target_arch="x86",link(name="kernel32", kind="raw-dylib", import_name_type="undecorated"))]
+          #[cfg_attr(not(target_arch="x86"),link(name="kernel32", kind="raw-dylib"))]
+          unsafe extern "system" {fn GetCurrentProcessId()->u32;}
+          pub fn pid()->u32 {unsafe{GetCurrentProcessId()}}
+          RS
+          sed -e 's/Process/Thread/g' -e 's/pid/tid/g' pid.rs > tid.rs
+          echo 'extern crate pid;extern crate tid;fn main(){assert_eq!(pid::pid(), std::process::id());assert_ne!(tid::tid(),0);}' > ids.rs
+          set +e
+          failed=0
+          probe(){
+           name="$1"; shift
+           echo "BEGIN $name"
+           (set -e; "$@")
+           rc=$?
+           if ((rc==0));then echo "PASS $name";else echo "FAIL $name ($rc)";failed=1;fi
+          }
+          pair(){
+           rust --crate-type=rlib one.rs "$1"
+           rust --crate-type=rlib two.rs "$2"
+           rust both.rs "$2" -o pair.exe
+           ./pair.exe
+          }
+          vendor(){
+           rust mixed.rs -l "$1" -o mixed.exe
+           ./mixed.exe
+           objdump -p mixed.exe |grep -i -A5 fixture.dll
+           test "$(objdump -p mixed.exe |grep -ic 'DLL Name: fixture.dll')" = 2
+          }
+          produce(){
+           if [[ $1 == staticlib ]]; then
+             rust --crate-type=staticlib produce.rs --print=native-static-libs 2>native.log || { cat native.log; return 1; }
+             cat native.log
+             libs=$(sed -n 's/^note: native-static-libs: //p' native.log | tr -d '\r')
+             $cc caller.c "$2" $libs -o caller.exe
+           else
+             rust --crate-type=cdylib produce.rs
+             $cc caller.c "$2" -o caller.exe
+           fi
+           ./caller.exe
+          }
+          ids(){
+           rust --crate-type=rlib pid.rs
+           rust --crate-type=rlib tid.rs
+           rust ids.rs -o ids.exe "$@"
+           ./ids.exe
+           objdump -p ids.exe |grep -E 'GetCurrent(Process|Thread)Id'
+          }
+          prng(){
+           nm "$stage/lib/rustlib/$t/lib/"libstd-*.rlib 2>/dev/null |grep ProcessPrng |head
+           RUSTC_BOOTSTRAP=1 rust -O -Clto -Cdlltool=missing.exe prng.rs
+           ./prng.exe
+          }
+          probe raw_pair_1 pair -Cdlltool=missing.exe -Copt-level=2
+          probe raw_pair_2 pair -Copt-level=2 -Cdlltool=missing.exe
+          probe vendor_gnu vendor vendor
+          probe vendor_short vendor short
+          probe staticlib produce staticlib libproduce.a
+          probe cdylib produce cdylib libproduce.dll.a
+          probe two_kernel32 ids
+          probe two_kernel32_lto ids -O -Clto
+          probe ProcessPrng prng
+          lld(){
+           mkdir lld-bin
+           cp "$(command -v ld.lld)" lld-bin/ld.exe
+           lld-bin/ld.exe --version
+           ids -Clink-arg=-B./lld-bin/
+           "$cc" -B./lld-bin/ -Wl,--version |grep LLD
+          }
+          probe two_kernel32_lld lld
+          exit "$failed"
