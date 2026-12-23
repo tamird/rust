@@ -377,6 +377,7 @@ const PERMITTED_RUSTC_DEPENDENCIES: &[&str] = &[
     "icu_locale_fallback_data",
     "icu_provider",
     "ident_case",
+    "implib",
     "indexmap",
     "intl-memoizer",
     "intl_pluralrules",
