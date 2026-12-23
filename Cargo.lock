@@ -1960,6 +1960,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "implib"
+version = "0.7.0"
+source = "git+https://github.com/tamird/implib-rs?rev=fc90d6fddc00feed58b8bfcae28c6e49ea1f5a0e#fc90d6fddc00feed58b8bfcae28c6e49ea1f5a0e"
+dependencies = [
+ "ar_archive_writer",
+ "object 0.41.1",
+]
+
+[[package]]
 name = "indenter"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2785,6 +2794,18 @@ dependencies = [
  "memchr",
  "ruzstd",
  "wasmparser 0.247.0",
+]
+
+[[package]]
+name = "object"
+version = "0.41.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "61d294bc254b94d6535104c15fed6c315463ff2fd097f2c8ee4786c70431001b"
+dependencies = [
+ "crc32fast",
+ "hashbrown",
+ "indexmap",
+ "memchr",
 ]
 
 [[package]]
@@ -3829,6 +3850,7 @@ dependencies = [
  "bitflags",
  "bstr",
  "find-msvc-tools",
+ "implib",
  "itertools",
  "libc",
  "object 0.39.1",
