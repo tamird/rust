@@ -1962,8 +1962,7 @@ dependencies = [
 [[package]]
 name = "implib"
 version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2fcca31f93dd085d5c75083b464af5290adc387c487b75ae7df516f1e87e8f9d"
+source = "git+https://github.com/tamird/implib-rs?rev=fc90d6fddc00feed58b8bfcae28c6e49ea1f5a0e#fc90d6fddc00feed58b8bfcae28c6e49ea1f5a0e"
 dependencies = [
  "ar_archive_writer",
  "object 0.41.1",
