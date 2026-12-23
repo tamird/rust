@@ -2,9 +2,6 @@
 
 //@ only-windows-gnu
 //@ ignore-cross-compile
-//@ needs-dlltool
-// Reason: this test specifically checks the dlltool feature,
-// which is only used on windows-gnu.
 
 use run_make_support::{rfs, rustc};
 

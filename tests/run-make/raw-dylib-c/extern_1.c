@@ -26,3 +26,7 @@ __declspec(dllexport) void extern_fn_4() {
     printf("extern_fn_4\n");
     fflush(stdout);
 }
+
+__declspec(dllexport) int read_extern_variable(void) {
+    return extern_variable;
+}
