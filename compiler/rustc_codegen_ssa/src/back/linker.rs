@@ -753,8 +753,8 @@ impl<'a> Linker for GccLinker<'a> {
             Strip::Debuginfo => {
                 // The illumos linker does not support --strip-debug although
                 // it does support --strip-all as a compatibility alias for -s.
-                // The --strip-debug case is handled by running an external
-                // `strip` utility as a separate step after linking.
+                // On Solaris and illumos, link_natively strips debug info
+                // after the linker has written the output.
                 if !self.sess.target.is_like_solaris {
                     self.link_arg("--strip-debug");
                 }
