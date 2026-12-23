@@ -104,7 +104,7 @@ pub trait ArchiveBuilderBuilder {
 
         if common::uses_mingw_import_names(&sess.target) {
             if let Err(error) =
-                write_mingw_import_library(sess, import_id, lib_name, items, &mut file)
+                write_mingw_import_library(sess, import_id, lib_name, &items, &mut file)
             {
                 sess.dcx()
                     .emit_fatal(ErrorCreatingImportLibrary { lib_name, error: error.to_string() });
@@ -185,11 +185,10 @@ fn write_mingw_import_library(
     sess: &Session,
     import_id: u128,
     lib_name: &str,
-    items: Vec<ImportLibraryItem>,
+    items: &[ImportLibraryItem],
     file: &mut File,
 ) -> io::Result<()> {
-    use implib::def::{ModuleDef, ParseOptions, ShortExport};
-    use implib::{Flavor, ImportLibrary, MachineType};
+    use implib::{Flavor, Import, ImportKind, ImportLibrary, Lookup, MachineType};
 
     let machine = match sess.target.arch {
         Arch::X86_64 => MachineType::AMD64,
@@ -198,28 +197,21 @@ fn write_mingw_import_library(
         Arch::Arm => MachineType::ARMNT,
         ref arch => panic!("unsupported arch {arch}"),
     };
-    let exports = items
-        .into_iter()
-        .map(|item| ShortExport {
-            name: item.name,
-            ext_name: None,
-            symbol_name: String::new(),
-            alias_target: String::new(),
-            ordinal: item.ordinal.unwrap_or(0),
-            no_name: item.ordinal.is_some(),
-            data: item.is_data,
-            private: false,
-            constant: false,
-        })
-        .collect();
-    let def = ModuleDef {
-        import_name: lib_name.to_owned(),
-        exports,
-        // i686_decorated_name already applied the requested import_name_type.
-        parse_options: ParseOptions::new().add_underscores(false),
-        ..ModuleDef::default()
-    };
-    ImportLibrary::from_def(def, machine, Flavor::Gnu).with_gnu_import_id(import_id).write_to(file)
+    // i686_decorated_name already applied the requested import_name_type.
+    let imports = items.iter().map(|item| {
+        let ImportLibraryItem { name, ordinal, symbol_name: _, is_data } = item;
+        Import {
+            symbol: name.as_str(),
+            kind: if *is_data { ImportKind::Data } else { ImportKind::Function },
+            lookup: match *ordinal {
+                Some(ordinal) => Lookup::Ordinal(ordinal),
+                None => Lookup::BySymbol { hint: None },
+            },
+        }
+    });
+    ImportLibrary::from_imports(lib_name, machine, Flavor::Gnu, imports)
+        .with_gnu_import_id(import_id)
+        .write_to(file)
 }
 
 pub enum AddArchiveKind<'a> {
