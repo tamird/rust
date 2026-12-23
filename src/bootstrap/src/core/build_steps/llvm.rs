@@ -569,7 +569,7 @@ impl CommandLineStep for Llvm {
         if link_shared {
             // We inform LLVM tools where they can find the LLVM library
             // by adding an rpath entry to the expected parent `lib` directory,
-            // e.g. `rust-objcopy` is shipped in `lib/rustlib/<host>/bin`.
+            // e.g. `llvm-objcopy` is shipped in `lib/rustlib/<host>/bin`.
             if let Some(rpath) = llvm_lib_rpath(builder, target) {
                 ldflags.exe.push(" ");
                 ldflags.exe.push(rpath);

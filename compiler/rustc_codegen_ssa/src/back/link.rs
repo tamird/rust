@@ -1602,28 +1602,21 @@ fn link_natively(
 
     let strip = sess.opts.cg.strip;
 
-    if sess.target.is_like_darwin {
-        let stripcmd = "rust-objcopy";
-        match (strip, crate_type) {
-            (Strip::Debuginfo, _) => {
-                strip_with_external_utility(sess, stripcmd, out_filename, &["--strip-debug"])
-            }
-
-            // Per the manpage, --discard-all is the maximum safe strip level for dynamic libraries. (#93988)
-            (
-                Strip::Symbols,
-                CrateType::Dylib | CrateType::Cdylib | CrateType::ProcMacro | CrateType::Sdylib,
-            ) => strip_with_external_utility(sess, stripcmd, out_filename, &["--discard-all"]),
-            (Strip::Symbols, _) => {
-                strip_with_external_utility(sess, stripcmd, out_filename, &["--strip-all"])
-            }
-            (Strip::None, _) => {}
+    match strip {
+        Strip::Debuginfo if sess.target.is_like_darwin || sess.target.is_like_solaris => {
+            strip_with_objcopy(sess, out_filename, ObjectStripMode::Debug);
         }
-    }
-
-    // The Solaris and illumos linkers handle Strip::Symbols but lack --strip-debug.
-    if sess.target.is_like_solaris && strip == Strip::Debuginfo {
-        strip_with_external_utility(sess, "rust-objcopy", out_filename, &["--strip-debug"]);
+        Strip::Symbols if sess.target.is_like_darwin => {
+            // Keep externally visible symbols in dynamic libraries (#93988).
+            let mode = match crate_type {
+                CrateType::Dylib | CrateType::Cdylib | CrateType::ProcMacro | CrateType::Sdylib => {
+                    ObjectStripMode::Locals
+                }
+                _ => ObjectStripMode::All,
+            };
+            strip_with_objcopy(sess, out_filename, mode);
+        }
+        _ => {}
     }
 
     if sess.target.is_like_aix {
@@ -1649,6 +1642,34 @@ fn link_natively(
         let mut ab = archive_builder_builder.new_archive_builder(sess);
         ab.add_file(temp_filename, ArchiveEntryKind::Other);
         ab.build(out_filename, None);
+    }
+}
+
+// Keep these discriminants in sync with ObjectStripMode in ObjCopy.cpp.
+#[repr(u8)]
+enum ObjectStripMode {
+    Debug = 0,
+    Locals = 1,
+    All = 2,
+}
+
+fn strip_with_objcopy(sess: &Session, output: &Path, mode: ObjectStripMode) {
+    cfg_select! {
+        feature = "llvm" => {
+            let executable = rustc_fs_util::path_to_c_string(output);
+            if let Err(error) = rustc_llvm::strip_object(&executable, mode as u8) {
+                sess.dcx().emit_warn(diagnostics::ObjectStripFailed { path: output, error });
+            }
+        }
+        _ => {
+            // Compilers built without LLVM can use a separately installed llvm-objcopy.
+            let flag = match mode {
+                ObjectStripMode::Debug => "--strip-debug",
+                ObjectStripMode::Locals => "--discard-all",
+                ObjectStripMode::All => "--strip-all",
+            };
+            strip_with_external_utility(sess, "llvm-objcopy", output, &[flag]);
+        }
     }
 }
 

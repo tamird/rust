@@ -30,8 +30,17 @@ const OPTIONAL_COMPONENTS: &[&str] = &[
     "bpf",
 ];
 
-const REQUIRED_COMPONENTS: &[&str] =
-    &["ipo", "bitreader", "bitwriter", "linker", "asmparser", "lto", "coverage", "instrumentation"];
+const REQUIRED_COMPONENTS: &[&str] = &[
+    "asmparser",
+    "bitreader",
+    "bitwriter",
+    "coverage",
+    "instrumentation",
+    "ipo",
+    "linker",
+    "lto",
+    "objcopy",
+];
 
 fn detect_llvm_link() -> (&'static str, &'static str) {
     // Force the link mode we want, preferring static by default, but
@@ -312,11 +321,12 @@ fn main() {
     }
 
     rerun_if_changed_anything_in_dir(Path::new("llvm-wrapper"));
-    cfg.file("llvm-wrapper/PassWrapper.cpp")
-        .file("llvm-wrapper/RustWrapper.cpp")
-        .file("llvm-wrapper/CoverageMappingWrapper.cpp")
-        .file("llvm-wrapper/SymbolWrapper.cpp")
+    cfg.file("llvm-wrapper/CoverageMappingWrapper.cpp")
         .file("llvm-wrapper/Linker.cpp")
+        .file("llvm-wrapper/ObjCopy.cpp")
+        .file("llvm-wrapper/PassWrapper.cpp")
+        .file("llvm-wrapper/RustWrapper.cpp")
+        .file("llvm-wrapper/SymbolWrapper.cpp")
         .cpp(true)
         .cpp_link_stdlib(None) // we handle this below
         .compile("llvm-wrapper");

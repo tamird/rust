@@ -552,6 +552,14 @@ pub(crate) struct UnableToRunDsymutil {
     pub error: Error,
 }
 
+#[cfg(feature = "llvm")]
+#[derive(Diagnostic)]
+#[diag("stripping `{$path}` failed: {$error}")]
+pub(crate) struct ObjectStripFailed<'a> {
+    pub path: &'a Path,
+    pub error: String,
+}
+
 #[derive(Diagnostic)]
 #[diag("stripping debug info with `{$util}` failed: {$status}")]
 #[note("{$output}")]

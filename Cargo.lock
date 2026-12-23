@@ -3857,6 +3857,7 @@ dependencies = [
  "rustc_incremental",
  "rustc_index",
  "rustc_lint_defs",
+ "rustc_llvm",
  "rustc_macros",
  "rustc_metadata",
  "rustc_middle",

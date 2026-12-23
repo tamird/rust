@@ -2527,27 +2527,6 @@ impl CommandLineStep for Assemble {
             copy_lld_artifacts(builder, lld_wrapper, target_compiler);
         }
 
-        if builder.config.llvm_enabled(target_compiler.host) && builder.config.llvm_tools_enabled {
-            debug!(
-                "llvm and llvm tools enabled; copying `llvm-objcopy` as `rust-objcopy` to \
-                workaround faulty homebrew `strip`s"
-            );
-
-            // `llvm-strip` is used by rustc, which is actually just a symlink to `llvm-objcopy`, so
-            // copy and rename `llvm-objcopy`.
-            //
-            // But only do so if llvm-tools are enabled, as bootstrap compiler might not contain any
-            // LLVM tools, e.g. for cg_clif.
-            // See <https://github.com/rust-lang/rust/issues/132719>.
-            let src_exe = exe("llvm-objcopy", target_compiler.host);
-            let dst_exe = exe("rust-objcopy", target_compiler.host);
-            builder.copy_link(
-                &libdir_bin.join(src_exe),
-                &libdir_bin.join(dst_exe),
-                FileType::Executable,
-            );
-        }
-
         // In addition to `rust-lld` also install `wasm-component-ld` when
         // is enabled. This is used by targets that produce WebAssembly
         // components in Rust such as `wasm32-wasip{2,3}`.
