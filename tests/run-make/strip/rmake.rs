@@ -3,7 +3,9 @@
 
 // Test that -Cstrip correctly strips/preserves debuginfo and symbols.
 
-use run_make_support::{bin_name, is_darwin, llvm_dwarfdump, llvm_nm, rustc};
+use run_make_support::{
+    bin_name, dynamic_lib_name, is_darwin, llvm_dwarfdump, llvm_nm, run, rustc,
+};
 
 fn main() {
     // We use DW_ (the start of any DWARF name) to check that some debuginfo is present.
@@ -36,8 +38,22 @@ fn main() {
 
     // -Cstrip=symbols should strip symbols and strip debuginfo.
     rustc().arg("hello.rs").arg("-Cdebuginfo=2").arg("-Cstrip=symbols").run();
-    llvm_nm().input(binary).run().assert_stderr_not_contains(test_symbol);
+    llvm_nm().input(binary).run().assert_stdout_not_contains(test_symbol);
+    run("hello");
     if do_debuginfo_check {
         llvm_dwarfdump().input(binary).run().assert_stdout_not_contains(dwarf_indicator);
+    }
+
+    if is_darwin() {
+        // Stripping a dylib must keep its exports (#93988).
+        let lib = dynamic_lib_name("hello");
+        rustc().input("hello.rs").crate_type("cdylib").arg("-Cstrip=none").run();
+        llvm_nm().input(&lib).run().assert_stdout_contains(test_symbol);
+        rustc().input("hello.rs").crate_type("cdylib").arg("-Cstrip=symbols").run();
+        llvm_nm()
+            .input(&lib)
+            .run()
+            .assert_stdout_contains("_hello_export")
+            .assert_stdout_not_contains(test_symbol);
     }
 }
